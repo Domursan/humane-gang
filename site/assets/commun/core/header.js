@@ -531,10 +531,11 @@ function setNavOpen(header, open) {
 /**
  * Calendrier de l'Avent : paquet cadeau dans la barre, pour un membre, du 30 novembre au 1er janvier seulement.
  * Hors saison, rien n'est chargé. La règle de date est celle de adventSeason() (espaces/accueil/avent-date.js),
- * recopiée ici pour ne charger aucun module hors saison.
+ * recopiée ici pour ne charger aucun module hors saison. Hors ligne non plus : le paquet a besoin du serveur.
  * @param {HTMLElement} header En-tête posé.
  */
 function paquetAvent(header) {
+  if (navigator.onLine === false) return;
   const d = new Date(), m = d.getMonth(), j = d.getDate();
   if (!(m === 11 || (m === 10 && j === 30) || (m === 0 && j === 1))) return;
   import('../../espaces/accueil/avent-gift.js').then((x) => x.mountGift(header)).catch(() => {});

@@ -19,8 +19,9 @@ const errs = (p) => (p.errs.length ? ' (' + p.errs.join(' | ') + ')' : '');
     check(/carte « Filleul » \+ 50 Paillettes/.test(t), '(a) récompense annoncée');
     check(await p.locator('.mt-cta[href^="/pages/cartes/cartes.html#collection/"]').count() === 1, '(a) « Proposer un échange à Alice »');
     check(await p.locator('[data-claim]').count() === 0, '(a) pas de réclamation avant 4/4');
-    const order = await p.evaluate(() => [...document.querySelectorAll('#app > [data-home-id]')].map((e) => e.dataset.homeId));
-    check(order.indexOf('parrainage') <= 1, '(a) bloc placé en haut (après les bandeaux)');
+    // Un bloc peut s'afficher en plusieurs morceaux (l'évènement en cours : bannière + bloc) : compter les blocs, pas les morceaux.
+    const order = [...new Set(await p.evaluate(() => [...document.querySelectorAll('#app > [data-home-id]')].map((e) => e.dataset.homeId)))];
+    check(order.indexOf('parrainage') <= 1, `(a) bloc placé en haut (après les bandeaux) : ${order.slice(0, 3).join(', ')}`);
     check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '(a) 360 px : pas de défilement horizontal');
     check(!p.errs.length, '(a) aucune erreur JS' + errs(p));
     await p.ctx.close();
