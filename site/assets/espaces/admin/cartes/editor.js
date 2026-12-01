@@ -13,7 +13,7 @@ import { RARITIES, FAMILIES, cardHtml } from '../../cartes/cartes-ui.js';
 import { confirmBox } from '../../../commun/ui-confirm.js';
 import { C } from './state.js';
 import { refresh } from './data.js';
-import { activeProfiles, check, act, friendly, nf, nextFreeNumber, identSetId, maxSerialOf, removeImages, uploadCardImage } from './helpers.js';
+import { activeProfiles, check, act, friendly, nf, nextFreeNumber, identSetId, maxSerialOf, prisOf, removeImages, uploadCardImage } from './helpers.js';
 
 /** Identifiant de la série « Hors série » (cartes uniques), ou null si elle n'existe pas. */
 const horsSerieId = () => C.sets.find((s) => s.code === 'hors-serie')?.id || null;
@@ -22,7 +22,9 @@ const horsSerieId = () => C.sets.find((s) => s.code === 'hors-serie')?.id || nul
 export function openCardDialog(k = null) {
   const isNew = !k;
   const setDefault = k?.set_id || C.f.set || identSetId() || C.sets[0]?.id || '';
-  const used = k ? maxSerialOf(k.id) : 0;
+  // Exemplaires attribués aux membres (admin et Staff hors compte) et plus grand numéro donné : le maximum ne descend pas en dessous.
+  const pris = k ? prisOf(k.id) : 0;
+  const used = k ? Math.max(maxSerialOf(k.id), pris) : 0;
   let previewUrl = null;
   const dr = openDrawer({
     title: isNew ? 'Nouvelle carte' : `Modifier « ${k.name} »`,
@@ -75,7 +77,7 @@ export function openCardDialog(k = null) {
             <span class="small muted">Requis pour les familles Membre et la rareté Identité.</span></div>
           <div class="field"><label for="acc-max">Exemplaires numérotés maximum</label>
             <input id="acc-max" name="max_copies" type="number" min="1" step="1" inputmode="numeric" placeholder="illimité" value="${esc(k?.max_copies ?? '')}">
-            <span class="small muted">Identité : 5 à 10 conseillé. Unique : nombre d’exemplaires (1 par défaut). Vide = illimité.${used ? ` ${nf(used)} numéro${used > 1 ? 's' : ''} déjà distribué${used > 1 ? 's' : ''}.` : ''}</span></div>
+            <span class="small muted">Identité : 5 à 10 conseillé. Unique : nombre d’exemplaires (1 par défaut). Vide = illimité.${pris ? ` ${nf(pris)} exemplaire${pris > 1 ? 's' : ''} déjà attribué${pris > 1 ? 's' : ''} aux membres (les comptes admin et Staff ne comptent pas).` : ''}</span></div>
           <fieldset class="acd-fs"><legend>Options</legend>
             <label class="switch"><input type="checkbox" name="can_shiny"${(k?.can_shiny ?? true) ? ' checked' : ''}><span class="switch-ui" aria-hidden="true"></span><span>Peut être brillante</span></label>
             <label class="switch"><input type="checkbox" name="tradeable"${(k?.tradeable ?? true) ? ' checked' : ''}><span class="switch-ui" aria-hidden="true"></span><span>Échangeable</span></label>
@@ -155,7 +157,8 @@ export function openCardDialog(k = null) {
     if (v.caption && v.caption.length > 80) throw new Error('La légende ne doit pas dépasser 80 caractères.');
     if (v.tag && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(v.tag)) throw new Error('Tag de jeu : minuscules, chiffres et tirets (ex. minecraft, sea-of-thieves).');
     if (v.max_copies !== null && (!Number.isInteger(v.max_copies) || v.max_copies < 1)) throw new Error('Exemplaires maximum : un nombre entier à partir de 1 (ou vide pour illimité).');
-    if (k && v.max_copies !== null && v.max_copies < used) throw new Error(`Des exemplaires sont déjà numérotés jusqu'au n° ${used} : le maximum ne peut pas descendre en dessous.`);
+    // Seulement si le maximum change : une carte déjà enregistrée reste modifiable (nom, image…).
+    if (k && v.max_copies !== null && v.max_copies !== k.max_copies && v.max_copies < used) throw new Error(`Des exemplaires sont déjà attribués ou numérotés jusqu'à ${nf(used)} : le maximum ne peut pas descendre en dessous.`);
     // Adresse web, ou image dessinée livrée avec le site (/assets/cartes/<série>/<fichier>.svg : cartes Champions, Le gang joue)
     if (v.image_url && !/^https?:\/\//.test(v.image_url) && !/^assets\/cards\/[a-z0-9-]+\/[a-z0-9-]+\.svg$/.test(v.image_url)) throw new Error('L\'URL de l\'image doit commencer par https://');
     if ((v.family === 'membre' || v.rarity === 'identite') && !v.member_id) throw new Error('Une carte Membre ou Identité doit être liée à un membre.');

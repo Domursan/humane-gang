@@ -11,6 +11,7 @@ export const C = {
   root: null, panel: null, tab: 'series',
   sets: [], cards: [], copies: [], wallets: [], trades: [], items: [], profiles: [], cfgRaw: {},
   setById: new Map(), cardById: new Map(), copiesByCard: new Map(), copiesByOwner: new Map(), walletById: new Map(), byId: new Map(),
+  limitees: new Map(), // cartes limitées : identifiant -> { pris, restants } (hg_cartes_limitees : admin et Staff ne comptent pas)
   f: { set: '', rarity: '', family: '' }, identSet: '', playerId: '',
   q: { series: '', cartes: '' }, shown: 50, // recherche par liste ; nombre de cartes affichées (par lots de 50)
 };

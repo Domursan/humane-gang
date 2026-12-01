@@ -6,18 +6,18 @@
 // Carte : cardHtml (cartes-ui.js), taille sm. Booster : même cartouche que la Boutique (cart-box, booster-styles.js,
 // booster-themes.js). Les types et les exemplaires restants se lisent avec chargerBoosters et chargerRestants.
 // Clavier : Tab entre les visuels (un seul arrêt par grille), flèches pour se déplacer, Début et Fin aux extrémités.
-// Restants : une carte à exemplaires limités (max_copies) compte les numéros déjà pris (serial, recyclés compris) ;
-// une carte unique est attribuée tant qu'un exemplaire vit (même règle que la page des drops).
+// Restants : compte du serveur (RPC hg_cartes_limitees, migration 219) : numéros déjà pris (recyclés compris) ; les
+// exemplaires des comptes admin et Staff n'ont pas de numéro et ne comptent pas.
 // Exporte : ensureVisualCss, chargerBoosters, chargerRestants, cardPicker, boosterPicker, cardVisualHtml,
 // boosterVisualHtml, visuelHtml.
 // Dépendances : core.js (sb, esc, currentLogo), cartes-ui.js (RARITIES, rarityLabel, cardHtml), booster-styles.js,
-// booster-themes.js (themeDecor), admin-cards/helpers.js (fetchAll, nf).
+// booster-themes.js (themeDecor), admin-cards/helpers.js (nf).
 // =====================================================================
 import { sb, esc, currentLogo } from '../../commun/core.js';
 import { RARITIES, FAMILIES, rarityLabel, cardHtml } from '../cartes/cartes-ui.js';
 import { boosterStyleClass } from '../cartes/booster-styles.js';
 import { themeDecor } from '../cartes/booster-themes.js';
-import { fetchAll, nf } from './cartes/helpers.js';
+import { nf } from './cartes/helpers.js';
 
 /** Nombre de cartes affichées à chaque « Voir plus ». */
 const PAGE = 60;
@@ -53,26 +53,20 @@ export async function chargerBoosters() {
 }
 
 /**
- * Exemplaires restants des cartes à tirage limité, et des cartes uniques (nombre choisi par l'admin, 1 par défaut).
- * @param {object[]} cards cartes (id, rarity, max_copies)
+ * Exemplaires restants des cartes à tirage limité (cartes uniques comprises : 1 exemplaire par défaut), pour les membres.
+ * Compte du serveur (hg_cartes_limitees) : les exemplaires des comptes admin et Staff ne comptent pas.
+ * @param {object[]} cards cartes (id, max_copies)
  * @returns {Promise<{restants: Map<string, number>}>} restants : identifiant -> nombre restant (absent = illimitée)
  */
 export async function chargerRestants(cards) {
-  const uniques = cards.filter((k) => k.rarity === 'unique').map((k) => k.id);
-  const [numerotes, vivantes] = await Promise.all([
-    fetchAll(() => sb.from('hg_card_copies').select('card_id, serial').not('serial', 'is', null)),
-    uniques.length ? fetchAll(() => sb.from('hg_card_copies').select('card_id').in('card_id', uniques).is('recycled_at', null)) : [],
-  ]);
-  const plusGrand = new Map();
-  for (const c of numerotes) plusGrand.set(c.card_id, Math.max(plusGrand.get(c.card_id) || 0, Number(c.serial) || 0));
-  const vivantesParCarte = new Map();
-  for (const x of vivantes) vivantesParCarte.set(x.card_id, (vivantesParCarte.get(x.card_id) || 0) + 1);
   const restants = new Map();
-  for (const k of cards) {
-    // Unique : hors boosters, mais plusieurs exemplaires numérotés possibles. Restants = max − plus grand numéro donné.
-    if (k.rarity === 'unique') restants.set(k.id, Math.max(0, (Number(k.max_copies) || 1) - Math.max(plusGrand.get(k.id) || 0, vivantesParCarte.get(k.id) || 0)));
-    else if (k.max_copies) restants.set(k.id, Math.max(0, Number(k.max_copies) - (plusGrand.get(k.id) || 0)));
-  }
+  if (!cards.some((k) => k.max_copies != null)) return { restants };
+  const { data, error } = await sb.rpc('hg_cartes_limitees');
+  // Fonction pas encore créée (le site est publié pendant que la migration 219 s'applique) : aucune limite affichée.
+  if (error?.code === 'PGRST202') return { restants };
+  if (error) throw error;
+  const voulues = new Set(cards.map((k) => k.id));
+  for (const r of data || []) if (voulues.has(r.card_id)) restants.set(r.card_id, Math.max(0, Number(r.restants) || 0));
   return { restants };
 }
 

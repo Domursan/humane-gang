@@ -139,7 +139,7 @@ async function donner(p) {
   await p.check(`input[name="gest-who"][value="${ALICE}"]`);
   await p.check(`input[name="gest-who"][value="${BRUNO}"]`);
   const w = await p.textContent(`${zone} .gv-warn`);
-  check(/2 exemplaires demandés, aucun restant/.test(w) && /2 exemplaires iront au-delà du maximum/.test(w), 'dépassement : alerte au panier (« ' + w + ' »)');
+  check(/2 exemplaires demandés, aucun restant/.test(w) && /Le don sera refusé, sauf pour les comptes admin et Staff/.test(w), 'dépassement : alerte au panier (« ' + w + ' »)');
   await p.click('[data-gv-go]');
   await p.waitForSelector('dialog.gv-confirm .gv-warn', { timeout: 5000 });
   check((await p.textContent('dialog.gv-confirm .gv-warn')).includes('Dépassement'), 'dépassement : alerte dans la confirmation');

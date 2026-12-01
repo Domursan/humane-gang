@@ -1087,6 +1087,15 @@ export function createClient() {
       if (fn === 'hg_booster_type_stats') return S.boostersFail ? { data: null, error: { message: 'Statistiques indisponibles' } } : { data: GESTION_BOOSTERS, error: null };
       // Retrait de cartes : sans effet ici.
       if (fn === 'hg_cards_admin_take') return { data: null, error: null };
+      // Cartes limitées (migration 219) : numéros pris et restants (les exemplaires des comptes admin et Staff n'ont pas
+      // de numéro et ne comptent pas). p_cards absent : toutes.
+      if (fn === 'hg_cartes_limitees') {
+        const ids = args?.p_cards;
+        return { data: DB.hg_cards.filter((k) => k.max_copies != null && (!ids || ids.includes(k.id))).map((k) => {
+          const pris = DB.hg_card_copies.filter((x) => x.card_id === k.id && x.serial != null).length;
+          return { card_id: k.id, pris, restants: Math.max(0, Number(k.max_copies) - pris) };
+        }), error: null };
+      }
       // Annuaire pour le Staff : pseudo, couleur, fantôme ou non.
       if (fn === 'hg_staff_directory') return { data: DB.hg_profiles.map((p) => ({ id: p.id, pseudo: p.pseudo, avatar_url: p.avatar_url, color: p.color, is_ghost: !!p.is_ghost, joined_on: p.joined_on })), error: null };
       // Liste des membres : les fantômes n'y figurent pas.

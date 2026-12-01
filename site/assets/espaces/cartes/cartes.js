@@ -447,18 +447,15 @@ async function loadStatic() {
     ? await fetchAllRows(() => sb.from('hg_cards').select('*').eq('active', true).in('set_id', setIds).order('number').order('id'))
     : [];
   S.cardsById = new Map(S.cards.map((c) => [c.id, c]));
-  // Cartes uniques : combien d'exemplaires sont déjà attribués (une lecture légère). En cas d'échec, rien n'est affiché.
+  // Cartes uniques : combien d'exemplaires sont déjà attribués aux membres (compte du serveur, hg_cartes_limitees :
+  // les comptes admin et Staff ne comptent pas). En cas d'échec, rien n'est affiché.
   const uniqueIds = S.cards.filter((c) => c.rarity === 'unique').map((c) => c.id);
   S.uniqueTaken = null;
   if (uniqueIds.length) {
-    const taken = await sb.from('hg_card_copies').select('card_id, serial').in('card_id', uniqueIds).is('recycled_at', null);
+    const taken = await sb.rpc('hg_cartes_limitees', { p_cards: uniqueIds });
     if (!taken.error) {
-      const plusGrand = new Map(), nombre = new Map();
-      for (const x of taken.data || []) {
-        nombre.set(x.card_id, (nombre.get(x.card_id) || 0) + 1);
-        plusGrand.set(x.card_id, Math.max(plusGrand.get(x.card_id) || 0, Number(x.serial) || 0));
-      }
-      S.uniqueTaken = new Map(uniqueIds.map((id) => [id, Math.max(nombre.get(id) || 0, plusGrand.get(id) || 0)]));
+      const pris = new Map((taken.data || []).map((r) => [r.card_id, Number(r.pris) || 0]));
+      S.uniqueTaken = new Map(uniqueIds.map((id) => [id, pris.get(id) || 0]));
     }
   }
   if (S.setId !== ALL && !S.sets.some((s) => s.id === S.setId) && !S.otherSets.has(S.setId)) S.setId = ALL;

@@ -9,7 +9,7 @@ import { esc } from '../../../commun/core.js';
 import { RARITIES, FAMILIES, rarityLabel, familyLabel } from '../../cartes/cartes-ui.js';
 import { ICON } from './constants.js';
 import { C } from './state.js';
-import { activeProfiles, identSetId, liveCount, maxSerialOf, nf, pseudo, selField, thumb } from './helpers.js';
+import { activeProfiles, identSetId, liveCount, nf, prisOf, pseudo, selField, thumb } from './helpers.js';
 import { matches, searchHtml, moreHtml, emptyHtml } from '../list-tools.js';
 
 /* =========================================================
@@ -38,7 +38,7 @@ function identityBox() {
 function cardRow(k) {
   const id = esc(k.id);
   const exemp = k.max_copies
-    ? `<span title="Numéros déjà distribués">${nf(maxSerialOf(k.id))} / ${nf(k.max_copies)}</span>`
+    ? `<span title="Exemplaires attribués aux membres (les comptes admin et Staff ne comptent pas)">${nf(prisOf(k.id))} / ${nf(k.max_copies)}</span>`
     : `${nf(liveCount(k.id))} en circulation`;
   return `<tr${k.active ? '' : ' class="is-off"'}>
     <td>#${esc(k.number)}</td>

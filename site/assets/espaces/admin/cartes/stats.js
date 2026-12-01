@@ -1,13 +1,13 @@
 // =====================================================================
 // Cartes admin : onglet « Statistiques ».
 // Chiffres calculés à partir des données déjà chargées (C) : aucune requête ici.
-// Dépendances : core.js (esc), cartes-ui.js (RARITIES, fmtP), state.js (C), helpers.js (liveCount, maxSerialOf, nf, tile).
+// Dépendances : core.js (esc), cartes-ui.js (RARITIES, fmtP), state.js (C), helpers.js (liveCount, prisOf, nf, tile).
 // Exporte : statsPanel.
 // =====================================================================
 import { esc } from '../../../commun/core.js';
 import { RARITIES, fmtP } from '../../cartes/cartes-ui.js';
 import { C } from './state.js';
-import { liveCount, maxSerialOf, nf, tile } from './helpers.js';
+import { liveCount, prisOf, nf, tile } from './helpers.js';
 
 /* =========================================================
    Statistiques
@@ -51,7 +51,7 @@ export function statsPanel() {
       ${idents.length ? `<ul class="acd-list">${idents.map((k) => `<li class="acd-item acd-item-tight">
           <div class="acd-item-main"><p><strong>${esc(k.name)}</strong> <span class="small muted">${esc(C.setById.get(k.set_id)?.name ?? '')}</span></p>
           <p class="small muted">${nf(liveCount(k.id))} en circulation</p></div>
-          <span class="pill acd-rar acd-rar-identite">${nf(maxSerialOf(k.id))} / ${k.max_copies ? nf(k.max_copies) : '∞'}</span>
+          <span class="pill acd-rar acd-rar-identite" title="Exemplaires attribués aux membres (les comptes admin et Staff ne comptent pas)">${nf(prisOf(k.id))} / ${k.max_copies ? nf(k.max_copies) : '∞'}</span>
         </li>`).join('')}</ul>` : '<p class="small muted">Aucune carte Identité pour l\'instant.</p>'}
     </section>`;
 }

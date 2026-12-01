@@ -63,8 +63,8 @@ export function creerEnchereLot(host, { idp, cards = [], sets = [], restants = n
     if (a.card_id) reservees.add(a.card_id);
     for (const id of a.lot_uniques || []) reservees.add(id);
   }
-  /** Carte unique déjà attribuée, ou déjà dans une enchère : grisée dans le catalogue. */
-  const bloque = (k) => (k.rarity !== 'unique' ? '' : reservees.has(k.id) ? 'Déjà dans une enchère'
+  /** Carte limitée épuisée (unique, Identité…), ou carte unique déjà dans une enchère : grisée dans le catalogue. */
+  const bloque = (k) => (k.rarity === 'unique' && reservees.has(k.id) ? 'Déjà dans une enchère'
     : restants.has(k.id) && restants.get(k.id) <= 0 ? libelleEpuisee(k) : '');
   const { start, end } = nextWeekend();
   host.innerHTML = `<div id="${idp}-panier" class="enp-panier"></div>

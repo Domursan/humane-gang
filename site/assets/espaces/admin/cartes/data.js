@@ -3,7 +3,8 @@
 // Lit les tables des cartes en pages de 1000 lignes (fetchAll), puis construit les index utilisés partout.
 // Dépendances : core.js (sb, toast, errMsg, esc), state.js (C, H), helpers.js (check, group, fetchAll).
 // Lit : hg_card_sets, hg_cards, hg_card_copies, hg_wallets, hg_card_trades, hg_card_trade_items (offres ouvertes),
-// RPC hg_staff_directory (profils des membres), hg_settings (clé « cards », réglages de l'économie).
+// RPC hg_staff_directory (profils des membres), RPC hg_cartes_limitees (exemplaires comptés des cartes limitées),
+// hg_settings (clé « cards », réglages de l'économie).
 // Exporte : refresh (relire et redessiner), boot (premier affichage).
 // =====================================================================
 import { sb, toast, errMsg, esc } from '../../../commun/core.js';
@@ -17,7 +18,7 @@ import { check, group, fetchAll } from './helpers.js';
  * Lève une erreur si une lecture échoue ; l'appelant décide quoi afficher.
  */
 async function load() {
-  const [sets, cards, copies, wallets, trades, profiles, st] = await Promise.all([
+  const [sets, cards, copies, wallets, trades, profiles, st, lim] = await Promise.all([
     fetchAll(() => sb.from('hg_card_sets').select('*').order('id')),
     fetchAll(() => sb.from('hg_cards').select('*').order('id')),
     fetchAll(() => sb.from('hg_card_copies').select('id, card_id, owner_id, shiny, serial, source, obtained_at, locked_trade, recycled_at').order('id')),
@@ -25,6 +26,7 @@ async function load() {
     fetchAll(() => sb.from('hg_card_trades').select('id, from_user, to_user, status, from_paillettes, to_paillettes, message, created_at').order('id')),
     sb.rpc('hg_staff_directory'),
     sb.from('hg_settings').select('value').eq('key', 'cards').maybeSingle(),
+    sb.rpc('hg_cartes_limitees'),
   ]);
   const stv = check(st);
   C.sets = sets.sort((a, b) => (a.sort - b.sort) || a.code.localeCompare(b.code));
@@ -38,6 +40,8 @@ async function load() {
   C.cardById = new Map(cards.map((k) => [k.id, k]));
   C.copiesByCard = group(copies, (x) => x.card_id);
   C.copiesByOwner = group(copies.filter((x) => x.owner_id && !x.recycled_at), (x) => x.owner_id);
+  // Compte des cartes limitées (admin et Staff hors compte). Lecture en échec : repli sur les numéros (prisOf).
+  C.limitees = new Map((lim.error ? [] : lim.data || []).map((r) => [r.card_id, { pris: Number(r.pris) || 0, restants: Number(r.restants) || 0 }]));
   C.walletById = new Map(wallets.map((w) => [w.user_id, w]));
   C.byId = new Map(C.profiles.map((p) => [p.id, p]));
   const openIds = trades.filter((t) => t.status === 'proposee').map((t) => t.id);

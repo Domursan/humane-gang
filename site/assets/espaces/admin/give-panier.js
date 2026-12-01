@@ -59,7 +59,8 @@ export function creerGive(host, { membres = [], cards = [], sets = [], restants 
   /* ---------- Calculs ---------- */
   const nMembres = () => (lot ? 1 : S.all ? membres.length : S.ids.size);
   const pseudo = (id) => membres.find((m) => m.id === id)?.pseudo ?? 'Ancien membre';
-  const cartesLot = (l) => cards.filter((k) => (!l.set || k.set_id === l.set) && (!l.rar || k.rarity === l.rar) && (!l.fam || k.family === l.fam));
+  const dansLot = (l, k) => (!l.set || k.set_id === l.set) && (!l.rar || k.rarity === l.rar) && (!l.fam || k.family === l.fam);
+  const cartesLot = (l) => cards.filter((k) => dansLot(l, k));
   const parMembre = (l) => (l.type === 'lot' ? cartesLot(l).length * l.qte : l.qte);
   const paillettes = () => { const v = Number(String(S.paill).trim() || 0); return Number.isInteger(v) && v > 0 ? v : 0; };
   const totaux = () => S.lignes.reduce((t, l) => { if (l.type === 'booster') t.bo += l.qte; else t.ex += parMembre(l); return t; }, { ex: 0, bo: 0 });
@@ -105,13 +106,23 @@ export function creerGive(host, { membres = [], cards = [], sets = [], restants 
     const tot = [p && `${nf(p * n)} Paillettes`, t.ex && plur(t.ex * n, 'exemplaire', 'exemplaires'), t.bo && plur(t.bo * n, 'booster', 'boosters')].filter(Boolean).join(', ');
     return `${qui} chacun ${quoi}. Soit ${tot} au total.`;
   };
-  /** Alerte de dépassement d'une carte limitée, pour la ligne donnée ; '' si la limite tient. */
+  /** Exemplaires demandés d'une carte, toutes lignes confondues (cartes et lots), pour tous les destinataires. */
+  const demandeCarte = (k) => S.lignes.reduce((s, x) => s + ((x.type === 'carte' && x.id === k.id) || (x.type === 'lot' && dansLot(x, k)) ? x.qte : 0), 0) * nMembres();
+  /** Suite de l'alerte : refus du serveur (les comptes admin et Staff ne comptent pas dans un don). */
+  const refus = () => (lot ? 'L’enchère sera refusée.' : 'Le don sera refusé, sauf pour les comptes admin et Staff (ils ne comptent pas).');
+  /** Alerte de dépassement d'une carte limitée (ligne carte) ou des cartes limitées d'un lot ; '' si la limite tient. */
   const depassement = (l) => {
+    if (l.type === 'lot') {
+      const courtes = cartesLot(l).filter((k) => restants.has(k.id) && demandeCarte(k) > restants.get(k.id));
+      if (!courtes.length) return '';
+      const noms = courtes.slice(0, 3).map((k) => `« ${k.name} »`).join(', ') + (courtes.length > 3 ? ` et ${plur(courtes.length - 3, 'autre', 'autres')}` : '');
+      return `Dépassement : pas assez d’exemplaires libres pour ${noms}. ${refus()}`;
+    }
     if (l.type !== 'carte' || !restants.has(l.id)) return '';
     const reste = restants.get(l.id);
-    const demande = S.lignes.filter((x) => x.type === 'carte' && x.id === l.id).reduce((s, x) => s + x.qte, 0) * nMembres();
+    const demande = demandeCarte(cartesParId.get(l.id) || { id: l.id });
     if (demande <= reste) return '';
-    return `Dépassement : ${plur(demande, 'exemplaire demandé', 'exemplaires demandés')}, ${reste > 0 ? plur(reste, 'restant', 'restants') : 'aucun restant'}. ${plur(demande - reste, 'exemplaire ira', 'exemplaires iront')} au-delà du maximum.`;
+    return `Dépassement : ${plur(demande, 'exemplaire demandé', 'exemplaires demandés')}, ${reste > 0 ? plur(reste, 'restant', 'restants') : 'aucun restant'}. ${refus()}`;
   };
 
   /* ---------- Panier ---------- */
@@ -138,8 +149,8 @@ export function creerGive(host, { membres = [], cards = [], sets = [], restants 
       return `<li class="gv-l"><span class="gv-vis">${boosterVisualHtml(t)}</span><div class="gv-txt"><strong>Booster ${esc(t.name)}</strong><span>${plur(Number(t.size) || 5, 'carte', 'cartes')}${t.active === false ? ' · événement passé' : ''}</span></div>${retirer(esc(t.name))}<div class="gv-bas"><span class="small muted">${PAR}</span>${qte}</div></li>`;
     }
     if (l.type === 'lot') {
-      const c = cartesLot(l).length;
-      return `<li class="gv-l"><span class="gv-vis"><span class="gv-pile">${nf(c)}</span></span><div class="gv-txt"><strong>${esc(titreLot(l))}</strong><span>${plur(c, 'carte', 'cartes')}, ${plur(l.qte, 'exemplaire', 'exemplaires')} de chaque</span></div>${retirer(esc(titreLot(l)))}<div class="gv-bas">${brillance('Brillantes')}${qte}</div></li>`;
+      const c = cartesLot(l).length, w = depassement(l);
+      return `<li class="gv-l"><span class="gv-vis"><span class="gv-pile">${nf(c)}</span></span><div class="gv-txt"><strong>${esc(titreLot(l))}</strong><span>${plur(c, 'carte', 'cartes')}, ${plur(l.qte, 'exemplaire', 'exemplaires')} de chaque</span></div>${retirer(esc(titreLot(l)))}<div class="gv-bas">${brillance('Brillantes')}${qte}</div>${w ? `<p class="gv-warn">${esc(w)}</p>` : ''}</li>`;
     }
     const k = cartesParId.get(l.id), w = depassement(l);
     return `<li class="gv-l"><span class="gv-vis">${cardHtml(k, { size: 'sm', shiny: l.br })}</span><div class="gv-txt"><strong>${esc(k.name)}</strong><span>${esc(rarityLabel(k.rarity))}${k.set_name ? ` · ${esc(k.set_name)}` : ''}</span></div>${retirer(esc(k.name))}<div class="gv-bas">${k.can_shiny ? brillance('Brillante') : '<span class="small muted">Sans version brillante</span>'}${qte}</div>${w ? `<p class="gv-warn">${esc(w)}</p>` : ''}</li>`;
@@ -159,11 +170,11 @@ export function creerGive(host, { membres = [], cards = [], sets = [], restants 
     const { set, rar, fam } = picker.filtres();
     const l = { set: set || null, rar: rar || null, fam: fam || null };
     const c = set || rar || fam ? cartesLot(l).length : 0;
-    // Lot d'une enchère : une sélection qui contient une carte refusée (unique déjà attribuée) ne s'ajoute pas d'un bloc.
+    // Lot d'une enchère : une sélection qui contient une carte refusée (carte limitée épuisée, unique réservée) ne s'ajoute pas d'un bloc.
     const refusees = lot && c ? cartesLot(l).filter((k) => bloque(k)).length : 0;
     const html = refusees ? `<p class="gv-warn enp-note" role="status">${refusees === c
-      ? 'Les cartes uniques déjà attribuées ne se mettent pas aux enchères. Crée une nouvelle carte unique (Catalogue › Cartes) ou compose un lot avec d’autres cartes.'
-      : 'Cette sélection contient une carte unique déjà attribuée : ajoute ses autres cartes une à une.'}</p>`
+      ? 'Les cartes déjà attribuées (uniques, Identité épuisées) ne se mettent pas aux enchères. Crée une nouvelle carte unique (Catalogue › Cartes) ou compose un lot avec d’autres cartes.'
+      : 'Cette sélection contient une carte déjà attribuée (unique ou Identité épuisée) : ajoute ses autres cartes une à une.'}</p>`
       : c ? `<button class="btn btn-sand gv-lot" type="button" data-gv-lot>Ajouter : ${esc(titreLot(l))} (${plur(c, 'carte', 'cartes')})</button>` : '';
     // Le bouton ne change pas quand on ajoute au panier : il garde le focus.
     if (zone.dataset.gvHtml !== html) { zone.innerHTML = html; zone.dataset.gvHtml = html; }
@@ -340,7 +351,7 @@ export function creerGive(host, { membres = [], cards = [], sets = [], restants 
   const recuHtml = (titre) => {
     const p = paillettes();
     const lignes = [...(p ? [`${nf(p)} Paillettes`] : []), ...S.lignes.map(texte)];
-    const alertes = S.lignes.filter(depassement).map((l) => `${cartesParId.get(l.id).name}. ${depassement(l)}`);
+    const alertes = S.lignes.filter(depassement).map((l) => `${l.type === 'lot' ? titreLot(l) : cartesParId.get(l.id).name}. ${depassement(l)}`);
     return `<div><p class="qk-label">${esc(titre)}</p><ul class="gv-recu">${lignes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
       ${alertes.map((w) => `<p class="gv-warn">${esc(w)}</p>`).join('')}`;
   };
