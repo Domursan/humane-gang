@@ -77,3 +77,11 @@
 2026-11-02T20:06:54.798Z ok supabase/migrations/217_defi_cartes_nouvelles.sql
 2026-11-03T00:21:12.098Z ok supabase/migrations/218_challenges_semaine.sql
 2026-12-01T18:37:52.662Z ok supabase/migrations/219_cartes_limitees_hors_compte.sql
+2026-12-01T23:05:04.364Z ok supabase/migrations/220_series_fermees_lecture.sql
+2026-12-01T23:05:05.159Z ok supabase/migrations/221_duel_choix_cache.sql
+2026-12-01T23:05:05.955Z ok supabase/migrations/222_bot_id_admin_protege.sql
+2026-12-01T23:05:06.748Z ok supabase/migrations/223_assets_par_dossier.sql
+2026-12-01T23:05:08.412Z ok supabase/migrations/224_securite_points_bas.sql
+2026-12-01T23:05:09.313Z ok supabase/migrations/225_portefeuilles_regularisation.sql
+2026-12-01T23:05:10.007Z ok supabase/migrations/226_admin_cartes_comptes.sql
+2026-12-01T23:05:10.679Z ok supabase/migrations/227_catalogue_version.sql
