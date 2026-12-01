@@ -8,7 +8,7 @@
 // Exporte : openVitrineImage({ userId, pseudo }) ; vitrineImageHtml (le gabarit, pour les tests).
 import { sb, esc, errMsg, toast, currentLogo } from '../../commun/core.js';
 import { cardHtml, rarityRank } from './cartes-ui.js';
-import { withMeta, loadShowcase, CARD_COLS } from './cartes-showcase.js';
+import { withMeta, loadShowcase, CARD_COLS, serieOuverte } from './cartes-showcase.js';
 
 const nf = new Intl.NumberFormat('fr-CH');
 const jour = new Intl.DateTimeFormat('fr-CH', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -37,7 +37,7 @@ async function loadCopies(userId) {
  */
 async function loadImage(userId) {
   const [copies, bySlot, sets] = await Promise.all([loadCopies(userId), loadShowcase(userId),
-    sb.from('hg_card_sets').select('id, name').then((r) => { if (r.error) throw r.error; return r.data || []; })]);
+    sb.from('hg_card_sets').select('id, name, active, starts_at').then((r) => { if (r.error) throw r.error; return r.data || []; })]);
   // Une carte d'un autre membre (liée à son compte, ou de la famille « membre », souvent à son nom) n'entre pas dans
   // l'image : elle montrerait son pseudo. Sa propre carte reste permise.
   const permise = (k) => (k.member_id ? k.member_id === userId : k.family !== 'membre');
@@ -51,10 +51,11 @@ async function loadImage(userId) {
     .sort((a, b) => rarityRank(b.k.rarity) - rarityRank(a.k.rarity) || (a.k.number ?? 0) - (b.k.number ?? 0));
   const grandes = vit.length ? vit : rares.splice(0, 3);
   const petites = rares.slice(0, 5);
-  // Séries commencées : cartes différentes (hors Identité) sur le total de la série (hors Identité).
+  // Séries commencées : cartes différentes (hors Identité) sur le total de la série (hors Identité). Seules les séries
+  // ouvertes comptent : d'une série fermée, un membre ne lit que les cartes déjà détenues (migration 220), le total serait faux.
   const have = new Map();
   for (const { k } of parCarte.values()) if (k.rarity !== 'identite') have.set(k.set_id, (have.get(k.set_id) || 0) + 1);
-  const series = (await Promise.all(sets.filter((s) => have.get(s.id)).map(async (s) => {
+  const series = (await Promise.all(sets.filter((s) => have.get(s.id) && serieOuverte(s)).map(async (s) => {
     const { count, error } = await sb.from('hg_cards').select('id', { count: 'exact', head: true }).eq('set_id', s.id).neq('rarity', 'identite');
     if (error) throw error;
     return { name: s.name, have: have.get(s.id), total: Math.max(count || 0, have.get(s.id)) };

@@ -12,7 +12,7 @@
 // (destinataires), bucket hg-bot-media (pièces jointes), fonctions edge hg-notify et hg-bot-templates.
 // Exporte : mountBotSection (montage de la page).
 
-import { sb, toast, errMsg, esc, $ } from '../../commun/core.js';
+import { sb, toast, errMsg, esc, $, getCachedPerms } from '../../commun/core.js';
 import { PAGE_SIZE } from './list-tools.js';
 import { DISCORD_ID, ICON, MANUAL_BODY_MAX, MANUAL_TITLE_MAX, MENTION_MODES, MENTION_TYPES, NOTIFY, SALONS_MAX, SALON_NAME_MAX, attachFieldHtml, check, fnError, normalizeBot } from './admin-bot-commun.js';
 import { montageConnexion } from './admin-bot-connexion.js';
@@ -85,7 +85,7 @@ export function mountBotSection(container) {
               <label for="bot-channel">ID du salon d'annonces</label>
               <input id="bot-channel" name="announce_channel_id" inputmode="numeric" autocomplete="off" placeholder="ex. 112233445566778899">
             </div>
-            <div class="field">
+            <div class="field" id="bot-admin-field"${getCachedPerms()?.is_admin ? '' : ' hidden'}>
               <label for="bot-admin">Ton ID Discord (MP assistance)</label>
               <input id="bot-admin" name="admin_discord_id" inputmode="numeric" autocomplete="off" placeholder="ex. 998877665544332211">
             </div>

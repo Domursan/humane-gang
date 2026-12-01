@@ -295,7 +295,7 @@ export async function saveProofCount(form, btn) {
   await act(btn, async () => {
     await ecrireReglage('cards', (c) => { c.quetes_preuve_par_semaine = n; });
     toast('Quêtes à preuve enregistrées.', 'ok');
-    await refresh();
+    await refresh({ reglages: true });
   });
 }
 

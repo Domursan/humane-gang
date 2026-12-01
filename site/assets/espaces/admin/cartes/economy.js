@@ -236,6 +236,6 @@ export async function saveEcon(form, btn) {
   await act(btn, async () => {
     check(await sb.from('hg_settings').upsert({ key: 'cards', value: next, updated_at: new Date().toISOString() }));
     toast('Réglages enregistrés', 'ok');
-    await refresh();
+    await refresh({ reglages: true });
   });
 }

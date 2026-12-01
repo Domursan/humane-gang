@@ -130,6 +130,6 @@ export async function cancelTrade(btn, id) {
   await act(btn, async () => {
     check(await sb.rpc('hg_trade_cancel', { p_trade: id }));
     toast('Offre annulée', 'ok');
-    await refresh();
+    await refresh({ echanges: true, exemplaires: true }); // offre fermée, exemplaires débloqués
   });
 }

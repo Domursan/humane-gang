@@ -10,7 +10,7 @@ import { confirmBox } from '../../../commun/ui-confirm.js';
 import { toZurichInput, fromZurichInput } from '../admin-events.js';
 import { ICON } from './constants.js';
 import { C } from './state.js';
-import { check, act, friendly, group, nf, nextSetSort, period, setState, removeImages } from './helpers.js';
+import { check, act, friendly, group, nf, nextSetSort, period, setState, removeImages, copiesOf } from './helpers.js';
 import { openDrawer } from '../ui/drawer.js';
 import { refresh } from './data.js';
 import { matches, searchHtml } from '../list-tools.js';
@@ -133,7 +133,7 @@ export async function saveTagLabels(form, btn) {
   await act(btn, async () => {
     await ecrireReglage('cards', (c) => { c.tag_labels = next; });
     toast('Libellés des jeux enregistrés.', 'ok');
-    await refresh();
+    await refresh({ reglages: true });
   });
 }
 
@@ -195,7 +195,7 @@ export function openSetDialog(s = null) {
         if (isNew) check(await sb.from('hg_card_sets').insert(row));
         else check(await sb.from('hg_card_sets').update(row).eq('id', s.id));
         toast(isNew ? `Série « ${row.name} » créée` : 'Série enregistrée', 'ok');
-        await refresh();
+        await refresh({ series: true });
       } catch (err2) {
         showErr(friendly(err2, { 23505: 'Ce code de série existe déjà.' }));
         return false;
@@ -211,7 +211,7 @@ export async function toggleSet(btn, id) {
   await act(btn, async () => {
     check(await sb.from('hg_card_sets').update({ active: !s.active }).eq('id', id));
     toast(s.active ? `Série « ${s.name} » désactivée` : `Série « ${s.name} » activée`, 'ok');
-    await refresh();
+    await refresh({ series: true });
   });
 }
 
@@ -224,7 +224,7 @@ export async function deleteSet(id) {
   const s = C.setById.get(id);
   if (!s) return;
   const cards = C.cards.filter((k) => k.set_id === id);
-  const copies = cards.reduce((n, k) => n + (C.copiesByCard.get(k.id)?.length || 0), 0);
+  const copies = cards.reduce((n, k) => n + copiesOf(k.id), 0);
   const ok = await confirmBox(`Supprimer la série « ${s.name} » ?`,
     `Ses ${nf(cards.length)} carte${cards.length > 1 ? 's' : ''} seront supprimées définitivement, ainsi que ${nf(copies)} exemplaire${copies > 1 ? 's' : ''} chez les membres. Les échanges concernés restent visibles sans ces cartes. Action définitive.`,
     { ok: 'Supprimer', danger: true });
@@ -232,5 +232,6 @@ export async function deleteSet(id) {
   check(await sb.from('hg_card_sets').delete().eq('id', id));
   await removeImages(cards.map((k) => k.image_url));
   toast('Série supprimée', 'ok');
-  await refresh();
+  // Ses cartes et leurs exemplaires partent avec elle, et les offres qui les contenaient changent.
+  await refresh({ series: true, cartes: true, exemplaires: true, echanges: true });
 }

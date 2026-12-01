@@ -486,7 +486,8 @@ class Q {
   constructor(t) { this.t = t; this.f = []; this.one = false; this.op = 'select'; this.payload = null; this.ret = false; }
   /** Choisit les colonnes : sans effet ici, toutes les colonnes sont renvoyées. */
   // o.head : seulement le nombre de lignes (count), comme PostgREST avec { count: 'exact', head: true }
-  select(_c, o) { if (this.op !== 'select') this.ret = true; this.head = !!o?.head; this.cols = String(_c || ''); return this; }
+  // o.count sans head : les lignes, plus le compte de toutes les lignes filtrées avant range (fetchAll de l'admin des cartes)
+  select(_c, o) { if (this.op !== 'select') this.ret = true; this.head = !!o?.head; this.cnt = !!o?.count; this.cols = String(_c || ''); return this; }
   /** Filtre : la colonne c vaut v. */
   eq(c, v) { this.f.push((r) => getv(r, c) === v); return this; }
   /** Filtre : la colonne c ne vaut pas v. */
@@ -546,10 +547,11 @@ class Q {
     if (this.op === 'delete') { const keep = tab.filter((r) => !match(r)); const n = tab.length - keep.length; tab.length = 0; tab.push(...keep); return { data: null, error: null, count: n }; }
     // Lecture : les lignes qui respectent les filtres ; une seule si maybeSingle ou single.
     let out = tab.filter(match);
+    const total = out.length; // compte exact demandé par select(…, { count: 'exact' }), avant la pagination
     if (this.rg) out = out.slice(this.rg[0], this.rg[1] + 1); // pagination (fetchAllRows : pages de 1 000 lignes)
     out = imbrique(this.t, this.cols, out); // ressources imbriquées de la vitrine (idée 58)
     if (this.head) return { data: null, error: null, count: out.length };
-    return this.one ? { data: out[0] ?? null, error: null } : { data: out, error: null };
+    return this.one ? { data: out[0] ?? null, error: null } : { data: out, error: null, ...(this.cnt ? { count: total } : {}) };
   }
   /** Permet d'attendre la requête avec await : exécute run() et transmet son résultat. */
   then(res, rej) { return Promise.resolve(this.run()).then(res, rej); }
@@ -1085,8 +1087,40 @@ export function createClient() {
       // Gestion globale (admin-gestion.js) : santé de l'économie et statistiques des boosters (lecture seule).
       if (fn === 'hg_eco_health') return S.ecoFail ? { data: null, error: { message: 'Santé de l\'économie indisponible' } } : { data: GESTION_ECO, error: null };
       if (fn === 'hg_booster_type_stats') return S.boostersFail ? { data: null, error: { message: 'Statistiques indisponibles' } } : { data: GESTION_BOOSTERS, error: null };
-      // Retrait de cartes : sans effet ici.
-      if (fn === 'hg_cards_admin_take') return { data: null, error: null };
+      // Retrait d'un exemplaire par l'admin : il sort de la collection (recyclé, sans remboursement), comme en base.
+      if (fn === 'hg_cards_admin_take') {
+        const x = DB.hg_card_copies.find((c) => Number(c.id) === Number(args?.p_copy));
+        if (x) Object.assign(x, { recycled_at: new Date().toISOString(), locked_trade: null });
+        return { data: null, error: null };
+      }
+      // Comptes d'exemplaires de l'admin des cartes (migration 226) : par carte [id, total, vivants, plus grand numéro],
+      // par membre [id, vivants]. S.sansComptes : la fonction « n'existe pas » (repli du site sur la lecture complète).
+      if (fn === 'hg_admin_cartes_comptes') {
+        if (S.sansComptes) return absente(fn);
+        const parCarte = new Map(), parMembre = new Map();
+        for (const x of DB.hg_card_copies) {
+          const c = parCarte.get(x.card_id) || [x.card_id, 0, 0, 0];
+          c[1]++; if (!x.recycled_at) c[2]++; c[3] = Math.max(c[3], x.serial || 0);
+          parCarte.set(x.card_id, c);
+          if (x.owner_id && !x.recycled_at) parMembre.set(x.owner_id, (parMembre.get(x.owner_id) || 0) + 1);
+        }
+        return { data: { cartes: [...parCarte.values()], membres: [...parMembre.entries()] }, error: null };
+      }
+      // Empreinte du catalogue (migration 227, cartes-catalogue.js) : par série ouverte, nombre de cartes actives (n) et
+      // empreinte de leur contenu (h : hachage du JSON des cartes triées par identifiant ; en base : identifiant et xmin).
+      // S.sansCatalogueVersion : la fonction « n'existe pas » (repli du site sur la lecture complète, sans copie).
+      if (fn === 'hg_catalogue_version') {
+        if (S.sansCatalogueVersion) return absente(fn);
+        const out = {};
+        for (const s of DB.hg_card_sets.filter((x) => x.active === true && (!x.starts_at || new Date(x.starts_at) <= new Date()))) {
+          const ks = DB.hg_cards.filter((k) => k.set_id === s.id && k.active === true).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+          const txt = JSON.stringify(ks);
+          let h = 2166136261;
+          for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 16777619); }
+          out[s.id] = { n: ks.length, h: `${(h >>> 0).toString(16)}-${txt.length}` };
+        }
+        return { data: out, error: null };
+      }
       // Cartes limitées (migration 219) : numéros pris et restants (les exemplaires des comptes admin et Staff n'ont pas
       // de numéro et ne comptent pas). p_cards absent : toutes.
       if (fn === 'hg_cartes_limitees') {

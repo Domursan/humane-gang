@@ -5,13 +5,13 @@
 // Droit : « cartes ». Écritures : RPC uniquement (hg_cards_admin_give_panier). Lectures : hg_staff_directory, hg_cards,
 // hg_card_sets, hg_card_copies (restants), hg_booster_types, hg_admin_log (lecture seule).
 // Dépendances : core.js (sb, toast, errMsg, esc, $), admin/give-panier.js (creerGive),
-// admin-cards/helpers.js (check, fetchAll, nf, fmtWhen), admin/eco-health.js (loadEco, alertesEco), admin/visual-pick.js (lectures).
+// admin-cards/helpers.js (check, fetchAll, nf, fmtWhen, CARD_COLS), admin/eco-health.js (loadEco, alertesEco), admin/visual-pick.js (lectures).
 // Exporte : mountGestionSection.
 // =====================================================================
 import { paillSym } from '../../commun/paillettes.js';
 import { sb, toast, errMsg, esc, $ } from '../../commun/core.js';
 import { creerGive } from './give-panier.js';
-import { check, fetchAll, nf, fmtWhen } from './cartes/helpers.js';
+import { check, fetchAll, nf, fmtWhen, CARD_COLS } from './cartes/helpers.js';
 import { loadEco, alertesEco } from './eco-health.js';
 import { chargerBoosters, chargerRestants } from './visual-pick.js';
 
@@ -30,8 +30,8 @@ const D = { root: null, membres: [], membresById: new Map(), cartes: [], cartesB
 async function chargerDonnees() {
   const [staff, cartes, sets] = await Promise.all([
     sb.rpc('hg_staff_directory'),
-    fetchAll(() => sb.from('hg_cards').select('*').order('id')),
-    fetchAll(() => sb.from('hg_card_sets').select('id, name, code, sort').order('id')),
+    fetchAll((o) => sb.from('hg_cards').select(CARD_COLS, o).order('id')), // colonnes utiles, pages en parallèle
+    fetchAll((o) => sb.from('hg_card_sets').select('id, name, code, sort', o).order('id')),
   ]);
   D.membres = (check(staff) ?? []).filter((p) => !p.is_ghost).sort((a, b) => a.pseudo.localeCompare(b.pseudo, 'fr'));
   D.membresById = new Map(D.membres.map((p) => [p.id, p]));

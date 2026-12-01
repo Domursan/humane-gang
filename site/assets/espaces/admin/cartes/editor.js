@@ -13,7 +13,7 @@ import { RARITIES, FAMILIES, cardHtml } from '../../cartes/cartes-ui.js';
 import { confirmBox } from '../../../commun/ui-confirm.js';
 import { C } from './state.js';
 import { refresh } from './data.js';
-import { activeProfiles, check, act, friendly, nf, nextFreeNumber, identSetId, maxSerialOf, prisOf, removeImages, uploadCardImage } from './helpers.js';
+import { activeProfiles, check, act, friendly, nf, nextFreeNumber, identSetId, maxSerialOf, prisOf, copiesOf, removeImages, uploadCardImage } from './helpers.js';
 
 /** Identifiant de la série « Hors série » (cartes uniques), ou null si elle n'existe pas. */
 const horsSerieId = () => C.sets.find((s) => s.code === 'hors-serie')?.id || null;
@@ -178,7 +178,7 @@ export function openCardDialog(k = null) {
       if (isNew) check(await sb.from('hg_cards').insert(row));
       else check(await sb.from('hg_cards').update(row).eq('id', k.id));
       toast(isNew ? `Carte « ${v.name} » créée` : 'Carte enregistrée', 'ok');
-      await refresh();
+      await refresh({ cartes: true });
     } catch (err2) {
       showErr(friendly(err2, { 23505: 'Ce numéro est déjà pris dans cette série.' }));
       return false;
@@ -213,8 +213,8 @@ export function openCardDialog(k = null) {
 export async function deleteCard(id) {
   const k = C.cardById.get(id);
   if (!k) return;
-  /* Nombre d'exemplaires existant pour la carte. */
-  const n = (C.copiesByCard.get(id) || []).length;
+  /* Nombre d'exemplaires existant pour la carte, recyclés compris (comptes lus par data.js). */
+  const n = copiesOf(id);
   if (n) return refuseCardDelete(k, n);
   const typed = await typedConfirm({
     title: `Supprimer « ${k.name} » ?`,
@@ -225,7 +225,7 @@ export async function deleteCard(id) {
   check(await sb.from('hg_cards').delete().eq('id', id));
   await removeImages([k.image_url]);
   toast('Carte supprimée', 'ok');
-  await refresh();
+  await refresh({ cartes: true });
 }
 /** Refuse la suppression d'une carte qui a déjà des exemplaires ; propose de la désactiver à la place. */
 async function refuseCardDelete(k, n) {
@@ -236,7 +236,7 @@ async function refuseCardDelete(k, n) {
   if (!ok) return;
   check(await sb.from('hg_cards').update({ active: false }).eq('id', k.id));
   toast('Carte désactivée', 'ok');
-  await refresh();
+  await refresh({ cartes: true });
 }
 /** Confirmation par saisie du nom exact : le bouton reste inactif tant que le nom ne correspond pas. */
 function typedConfirm({ title, text, expected, ok = 'Supprimer' }) {
@@ -300,6 +300,6 @@ export async function makeIdentities(btn) {
   await act(btn, async () => {
     check(await sb.from('hg_cards').insert(rows));
     toast(`${nf(rows.length)} carte${rows.length > 1 ? 's' : ''} Identité créée${rows.length > 1 ? 's' : ''}`, 'ok');
-    await refresh();
+    await refresh({ cartes: true });
   });
 }

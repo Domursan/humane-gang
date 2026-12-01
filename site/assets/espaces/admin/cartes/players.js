@@ -4,8 +4,9 @@
 // Dépendances : core.js (sb, toast, errMsg, esc, $, avatarHtml), cartes-ui.js (libellés, numéros, Paillettes),
 // ui-confirm.js, admin/ui/drawer.js, admin/ui/list.js, admin/shell.js (navigate), constants.js, state.js, data.js,
 // helpers.js.
-// Lit : hg_wallet_log (journal). RPC : hg_cards_admin_paillettes, hg_cards_admin_take. Le bouton Give ouvre le panier (bulk.js).
-// Exporte : mountPlayersList, refreshPlayersList, playersPanel, refreshLog, playerActions, takeCopy.
+// Lit : hg_wallet_log (journal), hg_card_copies (exemplaires du membre affiché, à la demande : data.js lireExemplairesDe).
+// RPC : hg_cards_admin_paillettes, hg_cards_admin_take. Le bouton Give ouvre le panier (bulk.js).
+// Exporte : mountPlayersList, refreshPlayersList, playersPanel, refreshLog, loadPlayerCopies, playerActions, takeCopy.
 // =====================================================================
 import { paillSym } from '../../../commun/paillettes.js';
 import { sb, toast, errMsg, esc, $, avatarHtml } from '../../../commun/core.js';
@@ -16,8 +17,8 @@ import { createList } from '../ui/list.js';
 import { navigate } from '../shell.js';
 import { ICON, REASON_LABEL } from './constants.js';
 import { C } from './state.js';
-import { refresh } from './data.js';
-import { check, act, nf, tile, pseudo, fmtWhen, activeProfiles } from './helpers.js';
+import { refresh, lireExemplairesDe } from './data.js';
+import { check, act, nf, tile, pseudo, fmtWhen, activeProfiles, ownedCount } from './helpers.js';
 import { openBulkGift } from './bulk.js';
 
 /* Libellé lisible d'une raison de mouvement de Paillettes ; à défaut, la raison telle quelle. */
@@ -32,8 +33,8 @@ const PL = { list: null };
 function playersListItems() {
   // Comptes actifs seulement : un fantôme n'apparaît pas dans la liste (son adresse reste ouvrable pour son historique).
   return activeProfiles().map((p) => {
-    /* Nombre d'exemplaires possédés par le membre. */
-    const n = (C.copiesByOwner.get(p.id) || []).length;
+    /* Nombre d'exemplaires possédés par le membre (comptes lus par data.js). */
+    const n = ownedCount(p.id);
     return {
       id: p.id, member: p, name: p.pseudo,
       title: `${nf(n)} exemplaire${n > 1 ? 's' : ''} · ${fmtP(C.walletById.get(p.id)?.paillettes ?? 0)}`,
@@ -61,15 +62,22 @@ export function refreshPlayersList() {
 /* =========================================================
    Zone principale : détail d'un membre
    ========================================================= */
-/** HTML de la zone principale pour le membre choisi : solde, exemplaires et journal. */
-export function playersPanel() {
-  const uid = C.playerId;
-  const p = uid ? C.byId.get(uid) : null;
-  if (!p) return '<div class="empty acd-pl-empty">Choisis un membre dans la liste pour voir son portefeuille et ses cartes.</div>';
-  const w = C.walletById.get(uid) || { paillettes: 0, boosters_opened: 0, pity_epique: 0 };
-  /* Exemplaires du membre, triés par numéro de carte. */
-  const copies = (C.copiesByOwner.get(uid) || []).slice().sort((a, b) => (C.cardById.get(a.card_id)?.number ?? 0) - (C.cardById.get(b.card_id)?.number ?? 0));
-  const copyRows = copies.map((x) => {
+/** Exemplaires du membre uid triés par numéro de carte, ou null tant qu'ils ne sont pas lus (C.own). */
+function ownCopies(uid) {
+  if (C.own.uid !== uid || !C.own.rows) return null;
+  return C.own.rows.slice().sort((a, b) => (C.cardById.get(a.card_id)?.number ?? 0) - (C.cardById.get(b.card_id)?.number ?? 0));
+}
+/** Nombre d'exemplaires du membre : ceux lus s'ils le sont, sinon le compte lu avec les autres données. */
+const ownTotal = (uid) => ownCopies(uid)?.length ?? ownedCount(uid);
+/** Ligne sous le pseudo : exemplaires et boosters ouverts. */
+function headLine(uid, w) {
+  const n = ownTotal(uid);
+  return `${nf(n)} exemplaire${n > 1 ? 's' : ''} · ${nf(w.boosters_opened)} booster${w.boosters_opened > 1 ? 's' : ''} ouvert${w.boosters_opened > 1 ? 's' : ''}`;
+}
+/** Contenu de la section « Exemplaires » : titre et liste (ou « Chargement… » pendant la lecture). */
+function copiesInner(uid) {
+  const copies = ownCopies(uid);
+  const copyRows = (copies || []).map((x) => {
     const k = C.cardById.get(x.card_id);
     if (!k) return '';
     const meta = [x.shiny ? 'Brillante' : '', x.serial ? serialLabel(x.serial, k.max_copies) : '', x.locked_trade ? 'En échange' : ''].filter(Boolean).join(' · ');
@@ -79,11 +87,28 @@ export function playersPanel() {
       <button class="btn btn-danger btn-sm" type="button" data-act="copy-take" data-id="${esc(x.id)}">${ICON.trash} Retirer</button>
     </li>`;
   }).join('');
+  const err = C.own.uid === uid && C.own.err;
+  const list = !copies ? `<p class="small muted">${err ? `Exemplaires indisponibles : ${esc(err)}` : 'Chargement…'}</p>`
+    : copies.length ? `<ul class="acd-list acd-scroll-y">${copyRows}</ul>` : '<p class="small muted">Aucun exemplaire.</p>';
+  return `
+      <h3 class="card-title" id="acd-ex-h">Exemplaires <span class="muted">(${nf(ownTotal(uid))})</span></h3>
+      ${list}
+    `;
+}
+/** Portefeuille du membre (zéros s'il n'en a pas encore). */
+const walletOf = (uid) => C.walletById.get(uid) || { paillettes: 0, boosters_opened: 0, pity_epique: 0 };
+
+/** HTML de la zone principale pour le membre choisi : solde, exemplaires et journal. Les exemplaires arrivent ensuite (loadPlayerCopies). */
+export function playersPanel() {
+  const uid = C.playerId;
+  const p = uid ? C.byId.get(uid) : null;
+  if (!p) return '<div class="empty acd-pl-empty">Choisis un membre dans la liste pour voir son portefeuille et ses cartes.</div>';
+  const w = walletOf(uid);
   return `
     <section class="card acd-player" aria-labelledby="acd-pl-h">
       <div class="acd-player-head">${avatarHtml(p, 48)}
         <div class="acd-player-id"><h3 class="card-title" id="acd-pl-h">${esc(p.pseudo)}${p.is_ghost ? ' <span class="pill">Fantôme</span>' : ''}</h3>
-        <p class="small muted">${nf(copies.length)} exemplaire${copies.length > 1 ? 's' : ''} · ${nf(w.boosters_opened)} booster${w.boosters_opened > 1 ? 's' : ''} ouvert${w.boosters_opened > 1 ? 's' : ''}</p></div>
+        <p class="small muted">${headLine(uid, w)}</p></div>
         <div class="btn-row acd-player-actions">
           <button class="btn btn-primary" type="button" data-act="pay-open" data-sign="1">Donner des Paillettes</button>
           <button class="btn btn-ghost" type="button" data-act="pay-open" data-sign="-1">Retirer des Paillettes</button>
@@ -92,14 +117,27 @@ export function playersPanel() {
       </div>
       <div class="acd-tiles">${tile(fmtP(w.paillettes), 'Paillettes')}${tile(nf(w.boosters_opened), 'Boosters ouverts')}${tile(nf(w.pity_epique), 'Boosters sans épique')}</div>
     </section>
-    <section class="card" aria-labelledby="acd-ex-h">
-      <h3 class="card-title" id="acd-ex-h">Exemplaires <span class="muted">(${nf(copies.length)})</span></h3>
-      ${copies.length ? `<ul class="acd-list acd-scroll-y">${copyRows}</ul>` : '<p class="small muted">Aucun exemplaire.</p>'}
-    </section>
+    <section class="card" aria-labelledby="acd-ex-h">${copiesInner(uid)}</section>
     <section class="card" aria-labelledby="acd-log-h">
       <h3 class="card-title" id="acd-log-h">Journal des Paillettes</h3>
       <div id="acd-pl-log"><p class="small muted">Chargement…</p></div>
     </section>`;
+}
+/**
+ * Lit les exemplaires du membre affiché s'ils ne sont pas déjà en mémoire (ou si la dernière lecture a échoué),
+ * puis redessine leur section et la ligne sous le pseudo. La réponse est ignorée si le membre ou l'onglet a changé.
+ */
+export async function loadPlayerCopies() {
+  const uid = C.playerId;
+  if (!uid || !C.byId.has(uid) || (C.own.uid === uid && !C.own.err)) return;
+  const own = { uid, rows: null, err: '' };
+  C.own = own;
+  try { own.rows = await lireExemplairesDe(uid); } catch (e) { own.err = errMsg(e); }
+  if (C.own !== own || C.tab !== 'joueurs' || C.playerId !== uid) return;
+  const sec = C.panel?.querySelector('section[aria-labelledby="acd-ex-h"]');
+  if (sec) sec.innerHTML = copiesInner(uid);
+  const head = C.panel?.querySelector('.acd-player-id p.small');
+  if (head) head.innerHTML = headLine(uid, walletOf(uid));
 }
 /** Charge le journal des Paillettes du membre affiché (60 dernières lignes). La réponse est ignorée si le membre a changé. */
 export async function refreshLog() {
@@ -155,13 +193,13 @@ async function adjustPaillettes(form, sign, uid) {
   try {
     const bal = check(await sb.rpc('hg_cards_admin_paillettes', { p_user: uid, p_delta: sign * n, p_reason: reason }));
     toast(`Solde de ${pseudo(uid)} : ${fmtP(bal)}`, 'ok');
-    await refresh();
+    await refresh({ portefeuilles: true });
   } catch (e) { showErr(errMsg(e)); return false; }
 }
 
 /** Retire un exemplaire de la collection après confirmation. Il n'est ni recyclé ni remboursé. */
 export async function takeCopy(btn, id) {
-  const x = C.copies.find((c) => String(c.id) === id);
+  const x = (C.own.rows || []).find((c) => String(c.id) === id);
   const k = x && C.cardById.get(x.card_id);
   if (!x || !k) return;
   const ok = await confirmBox('Retirer cet exemplaire ?',
@@ -171,6 +209,6 @@ export async function takeCopy(btn, id) {
   await act(btn, async () => {
     check(await sb.rpc('hg_cards_admin_take', { p_copy: Number(x.id) }));
     toast('Exemplaire retiré', 'ok');
-    await refresh();
+    await refresh({ exemplaires: true });
   });
 }

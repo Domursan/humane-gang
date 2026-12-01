@@ -1,6 +1,7 @@
 // =====================================================================
 // Cartes admin : rendu des onglets, délégation d'événements et point d'entrée mountCardsSection.
 // Un seul écouteur par type d'événement sur le conteneur ; chaque bouton se repère à son data-act (ACTIONS) ou data-tab.
+// Après une action, refresh ne relit que la partie touchée (data.js) ; « Réessayer » relit tout (boot).
 // Dépendances : core.js (sb, toast, $, $$), constants.js (TABS), state.js (C, H), data.js (boot, refresh),
 // helpers.js (act, check), sets.js, list.js, editor.js, economy.js, bulk.js, players.js, stats.js, trades.js,
 // quests.js, boosters.js (onglet Boosters, autonome), admin/list-tools.js (recherche, compteurs, pagination).
@@ -16,7 +17,7 @@ import { cardsPanel } from './list.js';
 import { openCardDialog, deleteCard, makeIdentities } from './editor.js';
 import { econPanel, updateSum, saveEcon, resetEconGroup } from './economy.js';
 import { openBulkGift } from './bulk.js';
-import { playersPanel, refreshLog, refreshPlayersList, playerActions, takeCopy } from './players.js';
+import { playersPanel, refreshLog, refreshPlayersList, loadPlayerCopies, playerActions, takeCopy } from './players.js';
 import { statsPanel } from './stats.js';
 import { tradesPanel, cancelTrade, loadBoardNotes, clearBoardNote, loadTradeLimits, saveTradeLimits } from './trades.js';
 import { Q, loadQuests, questsPanel, questActions, saveProofCount } from './quests.js';
@@ -41,7 +42,7 @@ function render() {
   $$('[data-tab]', C.root).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === C.tab)));
   C.panel.innerHTML = PANELS[C.tab]();
   countLists();
-  if (C.tab === 'joueurs') { refreshPlayersList(); refreshLog(); }
+  if (C.tab === 'joueurs') { refreshPlayersList(); refreshLog(); loadPlayerCopies(); } // exemplaires du membre : lus à la demande
   if (C.tab === 'quetes' && !Q.loaded && !Q.loading && !Q.error) loadQuests(); // en cas d'erreur, « Réessayer » relance
   if (C.tab === 'economie') updateSum();
   if (C.tab === 'boosters') mountBoostersTab($('#acd-boosters', C.panel)); // onglet autonome (boosters.js)
@@ -87,7 +88,7 @@ const ACTIONS = {
     if (!k) return;
     check(await sb.from('hg_cards').update({ active: !k.active }).eq('id', id));
     toast(k.active ? 'Carte désactivée' : 'Carte activée', 'ok');
-    await refresh();
+    await refresh({ cartes: true });
   }),
   'card-del': (t, id) => deleteCard(id),
   'ident-make': (t) => makeIdentities(t),

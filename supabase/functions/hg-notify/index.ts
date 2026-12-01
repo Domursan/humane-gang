@@ -1116,6 +1116,7 @@ async function onLgParty(me: Profile, bot: Bot, p: Record<string, unknown>, tpl:
   if (!recent(g.created_at)) return { skipped: 'partie déjà ancienne' };
   if (g.discord_annonce_at) return { skipped: 'déjà annoncée' };
 
+  await takeQuota(me, bot, 'lg_party');
   // Réservation : seul un appel qui passe de null à « maintenant » publie l'annonce.
   const { data: claimed, error: claimErr } = await db.from('hg_lg_parties').update({ discord_annonce_at: new Date().toISOString() })
     .eq('id', g.id).is('discord_annonce_at', null).select('id');
@@ -1126,7 +1127,7 @@ async function onLgParty(me: Profile, bot: Bot, p: Record<string, unknown>, tpl:
   const n = count ?? 0;
   const places = `${n} joueur${n > 1 ? 's' : ''} sur ${g.nb_joueurs}`;
   const lien = link(`pages/jeux/loup-garou.html?code=${g.code}`) ?? '';
-  const rendered = renderTemplate('lg_party_announce', { hote: me.pseudo, nom: truncate(String(g.nom ?? 'Partie'), 80), code: g.code, places, lien }, tpl);
+  const rendered = renderTemplate('lg_party_announce', { hote: mdSafe(me.pseudo), nom: mdSafe(truncate(String(g.nom ?? 'Partie'), 80)), code: g.code, places, lien }, tpl);
   const annonce = {
     ...mentionFor(bot, 'loup_garou'),
     ...embed({
@@ -1201,6 +1202,7 @@ async function onUnoParty(me: Profile, bot: Bot, p: Record<string, unknown>, tpl
   if (!recent(g.created_at)) return { skipped: 'partie déjà ancienne' };
   if (g.discord_annonce_at) return { skipped: 'déjà annoncée' };
 
+  await takeQuota(me, bot, 'uno_party');
   // Réservation : seul un appel qui passe de null à « maintenant » publie l'annonce.
   const { data: claimed, error: claimErr } = await db.from('hg_uno_parties').update({ discord_annonce_at: new Date().toISOString() })
     .eq('id', g.id).is('discord_annonce_at', null).select('id');
@@ -1211,7 +1213,7 @@ async function onUnoParty(me: Profile, bot: Bot, p: Record<string, unknown>, tpl
   const n = count ?? 0;
   const places = `${n} joueur${n > 1 ? 's' : ''} sur ${g.nb_places}`;
   const lien = link(`pages/jeux/uno.html?code=${g.code}`) ?? '';
-  const rendered = renderTemplate('uno_party_announce', { hote: me.pseudo, nom: truncate(String(g.nom ?? 'Partie'), 80), code: g.code, places, lien }, tpl);
+  const rendered = renderTemplate('uno_party_announce', { hote: mdSafe(me.pseudo), nom: mdSafe(truncate(String(g.nom ?? 'Partie'), 80)), code: g.code, places, lien }, tpl);
   const annonce = {
     ...mentionFor(bot, 'uno'),
     ...embed({
@@ -1242,6 +1244,7 @@ async function onNdcParty(me: Profile, bot: Bot, p: Record<string, unknown>, tpl
   if (!recent(g.created_at)) return { skipped: 'partie déjà ancienne' };
   if (g.discord_annonce_at) return { skipped: 'déjà annoncée' };
 
+  await takeQuota(me, bot, 'ndc_party');
   // Réservation : seul un appel qui passe de null à « maintenant » publie l'annonce.
   const { data: claimed, error: claimErr } = await db.from('hg_ndc_parties').update({ discord_annonce_at: new Date().toISOString() })
     .eq('id', g.id).is('discord_annonce_at', null).select('id');
@@ -1252,7 +1255,7 @@ async function onNdcParty(me: Profile, bot: Bot, p: Record<string, unknown>, tpl
   const n = count ?? 0;
   const places = `${n} joueur${n > 1 ? 's' : ''} sur ${g.nb_places}`;
   const lien = link(`pages/jeux/nom-de-code.html?code=${g.code}`) ?? '';
-  const rendered = renderTemplate('ndc_party_announce', { hote: me.pseudo, nom: truncate(String(g.nom ?? 'Partie'), 80), code: g.code, places, lien }, tpl);
+  const rendered = renderTemplate('ndc_party_announce', { hote: mdSafe(me.pseudo), nom: mdSafe(truncate(String(g.nom ?? 'Partie'), 80)), code: g.code, places, lien }, tpl);
   const annonce = {
     ...mentionFor(bot, 'nom_de_code'),
     ...embed({
@@ -1288,6 +1291,7 @@ async function onPlatParty(me: Profile, bot: Bot, p: Record<string, unknown>, tp
   if (!recent(g.created_at)) return { skipped: 'partie déjà ancienne' };
   if (g.discord_annonce_at) return { skipped: 'déjà annoncée' };
 
+  await takeQuota(me, bot, 'plat_party');
   // Réservation : seul un appel qui passe de null à « maintenant » publie l'annonce.
   const { data: claimed, error: claimErr } = await db.from('hg_plat_parties').update({ discord_annonce_at: new Date().toISOString() })
     .eq('id', g.id).is('discord_annonce_at', null).select('id');
@@ -1301,7 +1305,7 @@ async function onPlatParty(me: Profile, bot: Bot, p: Record<string, unknown>, tp
   const places = `${n} joueur${n > 1 ? 's' : ''} sur ${g.nb_places}`;
   const lien = link(`${jeu.page}?code=${g.code}`) ?? '';
   const rendered = renderTemplate('plat_party_announce', {
-    hote: me.pseudo, jeu: typeof nomJeu?.valeur === 'string' ? nomJeu.valeur : jeu.nom, nom: truncate(String(g.nom ?? 'Partie'), 80), code: g.code, places, lien,
+    hote: mdSafe(me.pseudo), jeu: mdSafe(typeof nomJeu?.valeur === 'string' ? nomJeu.valeur : jeu.nom), nom: mdSafe(truncate(String(g.nom ?? 'Partie'), 80)), code: g.code, places, lien,
   }, tpl);
   const annonce = {
     ...mentionFor(bot, 'plateaux'),

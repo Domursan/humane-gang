@@ -6,6 +6,8 @@
 // Règle de conception : la Boutique n'achète que des boosters (ils vont dans l'inventaire) ; on les ouvre dans l'onglet Ouverture (un seul, ou plusieurs d'un coup).
 // Sans hg_booster_types_me (migration pas encore déployée), la page garde l'ancien mode : un seul booster classique et un stock générique (repli, voir typed()).
 // Lecture : hg_card_sets, hg_cards, hg_card_copies, hg_card_wishlist, hg_wallet_log. Rendu : cartes-ui.js.
+// Catalogue (cartes des séries ouvertes) : cartes-catalogue.js le garde sur l'appareil et ne relit que les séries dont
+// l'empreinte a changé (RPC hg_catalogue_version, migration 227) ; colonnes utiles seulement (CARD_COLS), pages en parallèle.
 // Collection d'un autre membre (lecture seule) : /pages/cartes/cartes.html#collection/<id> ; RPC hg_members pour le pseudo, sa liste de souhaits (« Lui proposer »).
 // Paillettes (icône, solde LCD) : paillettes.js. Tout le texte de l'interface est en français ; tout texte venant de la base passe par esc().
 // Succès « Pentakill » (F9, migration 101) : hg_pentakill_check après un booster de 5 cartes ; bannière (cartes-pentakill.js).
@@ -23,8 +25,15 @@ import { pluralCount } from '../../commun/utils.js';
 import { createZoom, ICON_ZOOM, ICON_STAR, TINT as RARITY_TINT } from './cartes-zoom.js';
 import { keepPlace, holdHeight } from './cartes-place.js';
 import { isOffline, startOfflinePage, saveOffline, cacheCardImages, offlineAllowed, clearOffline, offlineBannerHtml } from '../../commun/offline-store.js'; // Q4 : collection hors ligne
-import { openProof, proofCss } from '../accueil/quest-proofs.js';
-import { defiHtml, claimDefi } from './cartes-defi.js';
+import { CARD_COLS, lireToutes, preparerCatalogue } from './cartes-catalogue.js';
+// Quêtes à preuve (J11, accueil/quest-proofs.js) et défi de collection (idée 62, cartes-defi.js) : modules chargés
+// seulement quand les quêtes de la semaine en contiennent (voir loadQuests), avant leur dessin.
+let PREUVES = null;
+let DEFI = null;
+/** Module des preuves de quête (chargé une seule fois). */
+const preuves = () => (PREUVES ? Promise.resolve(PREUVES) : import('../accueil/quest-proofs.js').then((m) => (PREUVES = m)));
+/** Module du défi de collection (chargé une seule fois). */
+const defi = () => (DEFI ? Promise.resolve(DEFI) : import('./cartes-defi.js').then((m) => (DEFI = m)));
 import { boosterStyleClass } from './booster-styles.js';
 // Décors des cartouches à thème (booster-themes.js, ≈ 45 Ko) : importés seulement si un type de booster porte un thème
 // (cart--theme-…), avant le premier dessin (loadTypes). Sans eux, themeDecor rend null (logo à l'écran) et pas d'animation.
@@ -38,7 +47,12 @@ async function chargerThemes(types) {
 }
 import { onShelf, openNow, saleBadgeHtml, saleLimitHtml, closedBoxHtml, closedRowHtml, discountHtml } from './cartes-saisons.js';
 // Succès « Pentakill » (F9, migration 101) : contrôle serveur après un booster de 5 cartes, bannière à la fin de la révélation.
-import { pentakillCheck, showPentakill } from './cartes-pentakill.js';
+// Module chargé seulement à ce moment-là (ou pour l'aperçu admin) : sans lui, pas de bannière, l'ouverture continue.
+const pentakill = () => import('./cartes-pentakill.js');
+/** Demande au serveur si la dernière ouverture est un Pentakill (null si non, ou en cas d'échec). */
+const pentakillCheck = () => pentakill().then((m) => m.pentakillCheck(), () => null);
+/** Montre la bannière Pentakill (sans effet si le module ne se charge pas). */
+const showPentakill = (res) => pentakill().then((m) => m.showPentakill(res), () => {});
 // Idées du gang, paquet C2 (migration 081) : générations OG / 2e gen (C8), regroupement par jeu (C7), codes cadeaux (C9),
 // Atelier (C10), enchère (C11). Le tableau « Je cherche / Je donne » (C12) est dans cartes-trades.js.
 import { loadGenerations } from './cartes-gen.js';
@@ -223,14 +237,18 @@ const qtySelId = (id) => (id === 'classique' ? 'shop-qty' : `shop-qty-${id}`);
  */
 async function loadOwnedOutside(cardIds) {
   const missing = [...new Set(cardIds)].filter((id) => !S.cardsById.has(id));
-  for (let i = 0; i < missing.length; i += 150) {
-    const r = await sb.from('hg_cards').select('*').in('id', missing.slice(i, i + 150));
+  // Lots de 150 identifiants (longueur de l'adresse), lus en parallèle.
+  const lots = [];
+  for (let i = 0; i < missing.length; i += 150) lots.push(missing.slice(i, i + 150));
+  for (const r of await Promise.all(lots.map((ids) => sb.from('hg_cards').select(CARD_COLS).in('id', ids)))) {
     if (r.error) throw r.error;
     for (const c of r.data || []) S.cardsById.set(c.id, c);
   }
   const open = new Set(S.sets.map((x) => x.id));
   const need = [...new Set([...new Set(cardIds)].map((id) => S.cardsById.get(id)?.set_id).filter((id) => id && !open.has(id) && !S.otherSets.has(id)))];
   if (!need.length) return;
+  // Séries des cartes possédées hors séries ouvertes (fermées ou pas encore ouvertes) : sans filtre « active », c'est
+  // voulu : la collection les montre (groupe « série pas ouverte »). Ce n'est pas un aperçu admin.
   const r = await sb.from('hg_card_sets').select('*').in('id', need);
   if (r.error) throw r.error;
   for (const st of r.data || []) S.otherSets.set(st.id, st);
@@ -416,36 +434,28 @@ const zoom = createZoom({ ids: () => S.zoomIds || (S.peer ? S.peer.shownIds : S.
 
 /* ---------- Données ---------- */
 /**
- * Lit toutes les lignes d'une requête (l'API renvoie au plus 1000 lignes par appel). Continue tant qu'une page est pleine.
- * @param {() => object} build fonction qui renvoie une nouvelle requête
- * @param {number} [page] taille d'une page
+ * Lit toutes les lignes d'une requête (l'API renvoie au plus 1000 lignes par appel), pages lues en parallèle
+ * (cartes-catalogue.js : la première page donne le nombre de lignes, les suivantes partent ensemble).
+ * @param {(opts?: object) => object} build fonction qui renvoie une nouvelle requête ; opts va dans select(colonnes, opts)
  * @returns {Promise<object[]>}
  */
-async function fetchAllRows(build, page = 1000) {
-  const out = [];
-  for (let from = 0; ; from += page) {
-    const { data, error } = await build().range(from, from + page - 1);
-    if (error) throw error;
-    out.push(...(data || []));
-    if (!data || data.length < page) return out;
-  }
-}
+const fetchAllRows = (build) => lireToutes(build);
 
 /* ---------- Chargement des données ---------- */
 /**
  * Charge les séries ouvertes (dont la date de début est passée) et leurs cartes actives.
  * Seules les cartes des séries ouvertes sont lues ; les autres sont chargées plus tard si on les possède.
- * @returns {Promise<void>} lève une erreur si la lecture des séries échoue
+ * La liste des séries est relue à chaque ouverture ; les cartes viennent de la copie de l'appareil pour les séries dont
+ * l'empreinte n'a pas changé (cartes-catalogue.js), les autres sont relues.
+ * @returns {Promise<void>} lève une erreur si la lecture des séries ou des cartes échoue
  */
 async function loadStatic() {
+  const catalogue = preparerCatalogue(sb, me?.id || null); // empreinte et copie lues pendant la lecture des séries
   const sets = await sb.from('hg_card_sets').select('*').eq('active', true).order('sort');
   if (sets.error) throw sets.error;
   S.sets = (sets.data || []).filter(started);
-  // Seulement les cartes des séries ouvertes (il y en a des milliers au total), en lisant toutes les pages
-  const setIds = S.sets.map((x) => x.id);
-  S.cards = setIds.length
-    ? await fetchAllRows(() => sb.from('hg_cards').select('*').eq('active', true).in('set_id', setIds).order('number').order('id'))
-    : [];
+  // Seulement les cartes des séries ouvertes (il y en a des milliers au total)
+  S.cards = await catalogue.cartes(S.sets.map((x) => x.id));
   S.cardsById = new Map(S.cards.map((c) => [c.id, c]));
   // Cartes uniques : combien d'exemplaires sont déjà attribués aux membres (compte du serveur, hg_cartes_limitees :
   // les comptes admin et Staff ne comptent pas). En cas d'échec, rien n'est affiché.
@@ -501,13 +511,15 @@ async function loadTypes(retry = true) {
  * Recharge l'état du membre : solde et configuration (hg_cards_me), ses exemplaires non recyclés,
  * sa liste de souhaits et le journal des Paillettes. Les cartes qu'il possède mais qui ne sont
  * pas dans une série ouverte sont chargées en plus.
+ * @param {Promise<void>|null} [avant] chargement du catalogue en cours (démarrage) : les lectures partent tout de suite,
+ *   mais l'état n'est rempli qu'une fois le catalogue chargé (les cartes hors séries ouvertes en dépendent)
  * @returns {Promise<void>} lève la première erreur rencontrée
  */
-async function refreshData() {
+async function refreshData(avant = null) {
   // Les quatre lectures partent en parallèle ; une erreur sur l'une d'elles fait échouer le tout (voir plus bas).
   const [st, cp, wi, lg, , fv] = await Promise.all([
     sb.rpc('hg_cards_me'),
-    fetchAllRows(() => sb.from('hg_card_copies').select('id,card_id,owner_id,shiny,serial,source,obtained_at,locked_trade,finish').eq('owner_id', me.id).is('recycled_at', null).order('obtained_at').order('id'))
+    fetchAllRows((o) => sb.from('hg_card_copies').select('id,card_id,owner_id,shiny,serial,source,obtained_at,locked_trade,finish', o).eq('owner_id', me.id).is('recycled_at', null).order('obtained_at').order('id'))
       .then((data) => ({ data, error: null }), (error) => ({ data: null, error })),
     sb.from('hg_card_wishlist').select('card_id').eq('user_id', me.id),
     sb.from('hg_wallet_log').select('delta,reason,created_at').eq('user_id', me.id).neq('reason', 'booster_requete').order('created_at', { ascending: false }).limit(30),
@@ -515,6 +527,7 @@ async function refreshData() {
     sb.from('hg_card_favorites').select('card_id').eq('user_id', me.id), // favoris (migration 078)
   ]);
   for (const r of [st, cp, wi, lg]) if (r.error) throw r.error;
+  if (avant) await avant;
   S.state = st.data;
   S.copies = cp.data || [];
   // Cartes possédées hors des séries ouvertes (série fermée, ou pas encore ouverte : drop, don…) : cartes et séries
@@ -1427,7 +1440,14 @@ async function loadQuests() {
   try {
     const { data, error } = await sb.rpc('hg_card_quests_me');
     if (error) throw error;
-    S.quests = data || { quests: [] };
+    const q = data || { quests: [] };
+    // Modules chargés seulement s'il y a de quoi les montrer : défi de la semaine, quête à preuve (sans eux, l'encadré
+    // du défi n'est pas dessiné ; une quête à preuve garde son bouton, le module se charge au clic).
+    await Promise.all([
+      q.defi?.code ? defi().catch(() => null) : null,
+      (q.quests || []).some((x) => x?.proof) ? preuves().catch(() => null) : null,
+    ]);
+    S.quests = q;
   } catch (e) {
     console.warn('[quêtes]', e);
     S.quests = { error: true };
@@ -1469,7 +1489,7 @@ function questHtml(q) {
  * @returns {string}
  */
 function proofState(q) {
-  proofCss();
+  PREUVES?.proofCss(); // module chargé par loadQuests (quête à preuve)
   if (q.done) return `<button type="button" class="btn btn-sand cq-btn" data-action="quest-claim" data-code="${esc(q.code)}" ${S.busy ? 'disabled' : ''}>Réclamer · ${fmtPaillettes(q.reward)}</button>`;
   if (q.proof_status === 'en_attente') return '<span class="pill pill-current">En attente de validation</span>';
   if (q.proof_status === 'refusee' && q.proof_attempts >= 2) return '<span class="pill">Refusée</span>';
@@ -1488,12 +1508,13 @@ function drawQuests() {
   if (Q.error) { box.innerHTML = `${head}<p class="muted small">Quêtes indisponibles pour le moment.</p>${encart}`; return; }
   const list = Q.quests || [];
   // Défi de collection de la semaine (idée 62, cartes-defi.js) : en tête, le même pour tout le gang.
-  const defi = defiHtml(Q.defi && { ends_at: Q.ends_at, ...Q.defi }, S.busy);
-  if (!list.length) { box.innerHTML = `${head}${defi}<p class="muted small">Aucune quête cette semaine.</p>${encart}`; return; }
+  // (module chargé par loadQuests quand un défi existe ; sans lui, pas d'encadré)
+  const defiBox = DEFI ? DEFI.defiHtml(Q.defi && { ends_at: Q.ends_at, ...Q.defi }, S.busy) : '';
+  if (!list.length) { box.innerHTML = `${head}${defiBox}<p class="muted small">Aucune quête cette semaine.</p>${encart}`; return; }
   const done = list.filter((q) => q.done).length;
   box.innerHTML = `${head}
     <p class="cartes-small">${nf.format(done)} sur ${nf.format(list.length)} terminée${done > 1 ? 's' : ''}${Q.ends_at ? ` · nouvelles quêtes le lundi suivant (${esc(fmtDate(Q.ends_at))})` : ''}.</p>
-    ${defi}
+    ${defiBox}
     <ul class="cq-list">${list.map(questHtml).join('')}</ul>
     ${encart}`;
 }
@@ -1506,7 +1527,7 @@ async function claimDefiBooster() {
   renderQuests();
   let nom;
   try {
-    nom = await claimDefi(sb);
+    nom = await (await defi()).claimDefi(sb);
   } catch (e) {
     toast(errMsg(e), 'error');
     S.busy = false;
@@ -3098,7 +3119,7 @@ const peerCopies = (cardId) => S.peer?.byCard.get(cardId) || [];
 async function loadPeer(id) {
   const [mem, copies, wi] = await Promise.all([
     sb.rpc('hg_members'),
-    fetchAllRows(() => sb.from('hg_card_copies').select('id, card_id, owner_id, shiny, serial, source, obtained_at, locked_trade, finish')
+    fetchAllRows((o) => sb.from('hg_card_copies').select('id, card_id, owner_id, shiny, serial, source, obtained_at, locked_trade, finish', o)
       .eq('owner_id', id).is('recycled_at', null).order('obtained_at').order('id')),
     sb.from('hg_card_wishlist').select('card_id').eq('user_id', id).then((r) => r, () => ({ error: true })),
   ]);
@@ -3106,13 +3127,16 @@ async function loadPeer(id) {
   const souhaits = wi.error ? null : (wi.data || []).map((w) => w.card_id);
   // ses cartes hors des séries ouvertes (drop, don…) et ses souhaits pas encore chargés
   await loadOwnedOutside([...copies.map((c) => c.card_id), ...(souhaits || [])]);
+  // Seuls les exemplaires dont la carte est lisible comptent (migration 220 : les cartes cachées, ex. celles d'un compte
+  // admin ou Staff hors séries ouvertes, ne sont pas renvoyées) : sinon « cartes différentes » et « exemplaires » les compteraient.
+  const visibles = copies.filter((c) => S.cardsById.has(c.card_id));
   const byCard = new Map();
-  for (const cp of copies) {
+  for (const cp of visibles) {
     if (!byCard.has(cp.card_id)) byCard.set(cp.card_id, []);
     byCard.get(cp.card_id).push(cp);
   }
   // Les fantômes ne figurent pas dans hg_members : leur collection reste invisible
-  return { member: (mem.data || []).find((m) => m.id === id) || null, copies, byCard, souhaits };
+  return { member: (mem.data || []).find((m) => m.id === id) || null, copies: visibles, byCard, souhaits };
 }
 
 /**
@@ -3657,7 +3681,8 @@ function onClick(e) {
     case 'toggle-all-cards': return toggleAllCards();
     case 'quest-claim': return claimQuest(t.dataset.code);
     case 'defi-claim': return claimDefiBooster();
-    case 'quest-proof': return openProof(S.quests.quests.find((q) => q.code === t.dataset.code), { uid: me.id, sb, toast, esc, onDone: loadQuests });
+    case 'quest-proof': return preuves().then((m) => m.openProof(S.quests.quests.find((q) => q.code === t.dataset.code), { uid: me.id, sb, toast, esc, onDone: loadQuests }),
+      () => toast('Envoi de preuve indisponible : vérifie ta connexion', 'error'));
     case 'reveal-all': return skipSeq();
     case 'more-cards': return showMore(t.dataset.which);
     case 'close-reveal': return closeReveal();
@@ -3816,8 +3841,10 @@ async function boot() {
   const fromHash = ongletAdresse();
   if (TABS.some(([id]) => id === fromHash)) { S.tab = fromHash; showTab(); } // lien direct vers un onglet : /pages/cartes/cartes.html#boutique
   try {
-    await Promise.all([loadStatic(), loadGenerations(), loadTagLabels()]); // générations (C8) et libellés des jeux (C7) : jamais d'erreur
-    await refreshData();
+    // Catalogue, générations (C8), libellés des jeux (C7 : jamais d'erreur) et données du membre partent ensemble ;
+    // l'état du membre n'est rempli qu'après le catalogue (refreshData l'attend).
+    const statique = loadStatic();
+    await Promise.all([statique, loadGenerations(), loadTagLabels(), refreshData(statique)]);
     renderAll();
     cacheOwnedImages(); // Q4 : images des cartes possédées gardées pour le hors ligne
     if (new URLSearchParams(location.search).get('planche') === '1') openPlanche(); // retour de la planche : « Changer les paramètres »

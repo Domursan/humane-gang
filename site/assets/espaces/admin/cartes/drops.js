@@ -15,7 +15,7 @@ import { confirmBox } from '../../../commun/ui-confirm.js';
 import { openDrawer } from '../ui/drawer.js';
 import { onTableChange } from '../live.js';
 import { cardPicker, chargerRestants, visuelHtml, libelleEpuisee } from '../visual-pick.js';
-import { fetchAll, act, fmtWhen, thumb, nf } from './helpers.js';
+import { fetchAll, act, fmtWhen, thumb, nf, CARD_COLS } from './helpers.js';
 
 /* État du module : racine de la section, drops, réclamations, cartes, séries, exemplaires restants, pseudos, bornes. */
 const D = { root: null, drops: [], claims: [], cards: [], sets: [], restants: new Map(), names: new Map(), limits: limitsOf(null) };
@@ -52,7 +52,7 @@ async function load() {
   const [drops, claims, cards, sets, dir, cfg] = await Promise.all([
     fetchAll(() => sb.from('hg_card_drops').select('*').order('starts_at', { ascending: false })),
     fetchAll(() => sb.from('hg_card_drop_claims').select('*').order('claimed_at', { ascending: true })),
-    fetchAll(() => sb.from('hg_cards').select('*').order('id')),
+    fetchAll((o) => sb.from('hg_cards').select(CARD_COLS, o).order('id')), // colonnes utiles, pages en parallèle
     fetchAll(() => sb.from('hg_card_sets').select('id, name, sort').order('sort')),
     sb.rpc('hg_staff_directory'),
     sb.from('hg_settings').select('value').eq('key', 'cards').maybeSingle(),

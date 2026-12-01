@@ -1,11 +1,19 @@
 // Admin : chargement des données partagées (membres, invitations, Secret Santa, badges, idées, assistance).
 // Chaque donnée se charge une seule fois (ensureX) : les sections qui en ont besoin attendent la même promesse.
 // Les fonctions loadX rechargent la donnée sans passer par le cache (après une écriture, par exemple).
-// Dépendances : core.js (Supabase, utilisateur courant), admin-ghosts.js (comptes fantômes), state.js, common.js.
+// Dépendances : core.js (Supabase, utilisateur courant), state.js, common.js.
 import { sb, getUser } from '../../commun/core.js';
-import { fetchAdminGhosts } from './admin-ghosts.js';
 import { S } from './state.js';
 import { check } from './common.js';
+
+/**
+ * Comptes fantômes (même lecture que fetchAdminGhosts d'admin-ghosts.js, recopiée ici : ce module est chargé au démarrage
+ * du panel, admin-ghosts.js seulement avec la section Comptes).
+ */
+async function fetchAdminGhosts() {
+  const data = check(await sb.rpc('hg_admin_ghosts'));
+  return (data ?? []).map((g) => ({ ...g, is_ghost: true }));
+}
 
 /* ---------- Cache des données partagées ---------- */
 // Clé de donnée -> promesse de chargement en cours ou terminée.

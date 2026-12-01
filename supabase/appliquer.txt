@@ -83,3 +83,11 @@ supabase/migrations/216_donnees_personnelles.sql
 supabase/migrations/217_defi_cartes_nouvelles.sql
 supabase/migrations/218_challenges_semaine.sql
 supabase/migrations/219_cartes_limitees_hors_compte.sql
+supabase/migrations/220_series_fermees_lecture.sql
+supabase/migrations/221_duel_choix_cache.sql
+supabase/migrations/222_bot_id_admin_protege.sql
+supabase/migrations/223_assets_par_dossier.sql
+supabase/migrations/224_securite_points_bas.sql
+supabase/migrations/225_portefeuilles_regularisation.sql
+supabase/migrations/226_admin_cartes_comptes.sql
+supabase/migrations/227_catalogue_version.sql

@@ -89,7 +89,7 @@ async function onClick(e) {
       check(await sb.rpc('hg_card_proposal_review', { p_id: p.id, p_accept: true,
         p: { rarity: li.querySelector('[data-prop-rar]').value, active: li.querySelector('[data-prop-active]').checked, image_url: image, note: note || null } }));
       toast(`Carte « ${p.payload?.name || ''} » créée`, 'ok');
-      await refresh();
+      await refresh({ cartes: true });
     } else {
       check(await sb.rpc('hg_card_proposal_review', { p_id: p.id, p_accept: false, p: { note: note || null } }));
       toast('Proposition refusée', 'ok');

@@ -2,8 +2,9 @@
 // Cartes admin : outils communs (formatage, index, dialogues, envoi d'images, lecture paginée).
 // Fonctions pures pour la plupart ; les autres parlent à Supabase (images, lecture complète) ou affichent un message.
 // Dépendances : core.js (sb, toast, errMsg, esc), image-compress.js (prepareImage), state.js (C), constants.js (TZ).
-// Exporte : check, nf, fmtWhen, pseudo, activeProfiles, friendly, group, maxSerialOf, liveCount, prisOf, uniqueRestants, nextFreeNumber,
-// nextSetSort, identSetId, thumb, tile, selField, setState, period, act, removeImages, uploadCardImage, fetchAll.
+// Exporte : check, nf, fmtWhen, pseudo, activeProfiles, friendly, group, maxSerialOf, liveCount, copiesOf, ownedCount, prisOf,
+// uniqueRestants, nextFreeNumber, nextSetSort, identSetId, thumb, tile, selField, setState, period, act, removeImages, uploadCardImage,
+// fetchAll, CARD_COLS.
 // =====================================================================
 import { sb, toast, errMsg, esc } from '../../../commun/core.js';
 import { prepareImage } from '../../../commun/image-compress.js';
@@ -29,10 +30,14 @@ export const group = (rows, key) => {
   for (const r of rows) { const k = key(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
   return m;
 };
-/* Plus grand numéro de série des exemplaires d'une carte (0 s'il n'y en a pas). */
-export const maxSerialOf = (cardId) => (C.copiesByCard.get(cardId) || []).reduce((m, x) => Math.max(m, x.serial || 0), 0);
+/* Plus grand numéro de série des exemplaires d'une carte, recyclés compris (0 s'il n'y en a pas). Comptes lus par data.js. */
+export const maxSerialOf = (cardId) => C.cpt.get(cardId)?.maxSerie ?? 0;
 /* Nombre d'exemplaires d'une carte encore en circulation (non recyclés). */
-export const liveCount = (cardId) => (C.copiesByCard.get(cardId) || []).filter((x) => !x.recycled_at).length;
+export const liveCount = (cardId) => C.cpt.get(cardId)?.vivants ?? 0;
+/* Nombre d'exemplaires d'une carte, recyclés compris (une carte qui en a ne se supprime pas). */
+export const copiesOf = (cardId) => C.cpt.get(cardId)?.total ?? 0;
+/* Nombre d'exemplaires en circulation chez un membre. */
+export const ownedCount = (uid) => C.cptOwner.get(uid) ?? 0;
 /* Exemplaires d'une carte limitée qui comptent : numéros donnés (recyclés compris). Les exemplaires des comptes admin
    et Staff n'ont pas de numéro et ne comptent pas (hg_cartes_limitees, migration 219).
    Repli si le compte n'a pas pu être lu : plus grand numéro donné. */
@@ -102,15 +107,46 @@ export async function uploadCardImage(file) {
   return sb.storage.from('hg-assets').getPublicUrl(path).data.publicUrl;
 }
 
-/** Lecture complète d'une table (PostgREST renvoie au plus 1000 lignes par requête). */
+/* Colonnes de hg_cards lues par l'admin (liste, fiche, aperçu, panier du give, drops) : ni created_at, ni moment_id, ni power. */
+export const CARD_COLS = 'id, set_id, number, name, family, rarity, image_url, flavor, caption, member_id, can_shiny, tradeable, craftable, max_copies, active, tag';
+
+/**
+ * Lecture complète d'une table (PostgREST renvoie au plus 1000 lignes par requête).
+ * make(opt) fabrique la requête, triée (order) pour que les pages ne se recouvrent pas, et passe opt à select() :
+ * la première page demande alors le compte exact, puis les pages suivantes partent en parallèle (4 à la fois au plus).
+ * Si make ignore opt (pas de compte), la lecture se fait page après page, comme avant.
+ * @param {(opt?: object) => object} make fabrique de la requête Supabase, sans range.
+ * @returns {Promise<object[]>} toutes les lignes, dans l'ordre de la requête.
+ */
 export async function fetchAll(make) {
-  const PAGE = 1000;
-  const out = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await make().range(from, from + PAGE - 1);
-    if (error) throw error;
-    out.push(...(data || []));
-    if ((data || []).length < PAGE) break;
+  const PAGE = 1000, PARALLELE = 4;
+  /* Une page de lignes à partir de from ; lève l'erreur reçue. */
+  const page = async (from, opt) => {
+    const res = await (opt ? make(opt) : make()).range(from, from + PAGE - 1);
+    if (res.error) throw res.error;
+    return res;
+  };
+  const first = await page(0, { count: 'exact' });
+  const out = [...(first.data || [])];
+  const connu = typeof first.count === 'number';
+  let last = out.length, from = PAGE;
+  if (connu && first.count > PAGE) {
+    const starts = [];
+    for (let f = PAGE; f < first.count; f += PAGE) starts.push(f);
+    const pages = new Array(starts.length);
+    let next = 0;
+    /* Lit les pages restantes l'une après l'autre ; PARALLELE lecteurs tournent en même temps. */
+    const lecteur = async () => { while (next < starts.length) { const i = next++; pages[i] = (await page(starts[i])).data || []; } };
+    await Promise.all(Array.from({ length: Math.min(PARALLELE, starts.length) }, lecteur));
+    for (const rows of pages) out.push(...rows);
+    last = pages[pages.length - 1].length;
+    from = PAGE * (starts.length + 1);
+  }
+  // Suite page après page : sans compte, ou si des lignes sont arrivées pendant la lecture (dernière page pleine, plus de lignes que compté).
+  for (; last === PAGE && (!connu || out.length > first.count); from += PAGE) {
+    const rows = (await page(from)).data || [];
+    out.push(...rows);
+    last = rows.length;
   }
   return out;
 }

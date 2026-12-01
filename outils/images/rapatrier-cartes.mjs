@@ -55,6 +55,14 @@ async function telecharger() {
       }
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, buf);
+      // Vignette des listes (outils/images/vignettes-cartes.mjs) : si cette adresse en a déjà une, elle est refaite ici,
+      // sinon les listes garderaient l'ancienne image. Une nouvelle carte n'a pas encore de vignette : elle garde
+      // l'original jusqu'au prochain passage de vignettes-cartes.mjs, qui met aussi la liste des vignettes à jour.
+      const min = path.join(path.dirname(dest), 'min', `${nom}.webp`);
+      if (fs.existsSync(min)) {
+        fs.writeFileSync(min, await sharp(buf)
+          .resize({ width: 320, height: 320, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer());
+      }
       faits.push({ id: c.id, avant: c.image_url, apres: `/${rel}` });
     } catch (e) {
       echecs.push({ id: c.id, serie: c.serie, numero: c.number, adresse: c.image_url, erreur: String(e.message || e) });

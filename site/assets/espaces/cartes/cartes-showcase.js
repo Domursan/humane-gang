@@ -3,7 +3,7 @@
 // Édition (sur sa propre fiche seulement) : une <dialog> qui liste ses exemplaires non recyclés.
 // Rendu : cardHtml() de cartes-ui.js. Styles : cartes-card.css + cartes-showcase.css (préfixe shw-).
 // Exporte : mountShowcase(el, { userId, isMe, pseudo }) qui affiche la vitrine dans un élément de la fiche membre ;
-// withMeta, loadShowcase et CARD_COLS, repris par cartes-vitrine-image.js (vitrine en image, idée 58).
+// withMeta, loadShowcase, CARD_COLS et serieOuverte, repris par cartes-vitrine-image.js (vitrine en image, idée 58).
 import { sb, esc, errMsg, toast, canAccess } from '../../commun/core.js';
 import { cardHtml, rarityRank } from './cartes-ui.js';
 
@@ -14,23 +14,30 @@ export const CARD_COLS = 'id, set_id, number, name, family, rarity, image_url, f
 // Icône du bouton « Créer une image » (idée 58).
 const ICON_IMG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
 
+/**
+ * Vrai si la série est ouverte : active et commencée (même règle que la lecture des membres, migration 220).
+ * @param {{active?: boolean, starts_at?: string|null}} s série (hg_card_sets)
+ */
+export const serieOuverte = (s) => s.active !== false && (!s.starts_at || new Date(s.starts_at) <= new Date());
+
 /* ---------- Données d'affichage (mises en cache) ---------- */
 /* Données d'affichage communes à la page : noms des séries (quelques lignes) et nombre de cartes par série
    (un comptage par série, sans lire les cartes). Mises en cache. */
 let metaP = null, sinceP = null; // promesses mises en cache : une seule lecture par page
 /**
- * Charge les noms des séries et leur nombre de cartes. Facultatif : en cas d'erreur, les cartes
- * s'affichent sans nom de série ni total. Mis en cache.
+ * Charge les noms des séries et le nombre de cartes des séries ouvertes. Une série fermée n'a pas de total : un membre
+ * n'en lit que les cartes déjà détenues par des membres (migration 220), le compte serait faux. Facultatif : en cas
+ * d'erreur, les cartes s'affichent sans nom de série ni total. Mis en cache.
  * @returns {Promise<{names: Map, totals: Map}>} noms et totaux par identifiant de série
  */
 function loadMeta() {
   return metaP ??= (async () => {
     const names = new Map(), totals = new Map();
     try {
-      const { data: sets, error } = await sb.from('hg_card_sets').select('id, name');
+      const { data: sets, error } = await sb.from('hg_card_sets').select('id, name, active, starts_at');
       if (error) throw error;
       for (const x of sets || []) if (x.name) names.set(x.id, x.name);
-      await Promise.all((sets || []).map(async (x) => {
+      await Promise.all((sets || []).filter(serieOuverte).map(async (x) => {
         const { count, error: e } = await sb.from('hg_cards').select('id', { count: 'exact', head: true }).eq('set_id', x.id);
         if (!e) totals.set(x.id, count || 0);
       }));

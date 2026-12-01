@@ -162,8 +162,9 @@ export const LIEUX = [
   ] },
 ];
 
-// Sous-sections retirées au démarrage parce que leur module est absent (ex. section livrée plus tard) : admin.js
-// appelle disableSubs avant de construire la coquille. Elles sont alors traitées comme non permises.
+// Sous-sections retirées du panel (disableSubs, avant de construire la coquille) : elles sont alors traitées comme non
+// permises. admin.js ne s'en sert plus depuis le chargement à la demande (admin/chargement.js) : un module absent n'est
+// découvert qu'à la visite, et la sous-section affiche alors un message.
 const disabled = new Set();
 /**
  * Retire des sous-sections du panel (module absent). À appeler avant initShell.

@@ -5,8 +5,9 @@
      cache d'abord, jamais revérifiés (une nouvelle version porte une autre adresse).
    - Autre code du site (/assets/**.js, .css, .json) : réseau d'abord, avec revalidation (cache: no-cache) ; la copie en
      cache ne sert que hors ligne. Une page et ses modules restent ainsi de la même version.
-   - Autres fichiers du site (/assets/ : images, polices, sons) : copie en cache servie tout de suite, mise à jour en
-     arrière-plan (stale-while-revalidate) ; une nouvelle version est utilisée dès le chargement suivant.
+   - Autres fichiers du site (/assets/ : images, polices, sons) : cache d'abord, SANS revalidation à chaque visite. Leur
+     cache (CACHE) porte CACHE_VERSION et la publication l'incrémente à chaque mise en ligne : l'activation supprime alors
+     l'ancien cache, et une image remplacée dans le dépôt est retéléchargée une fois après la mise en ligne.
    - Bibliothèque jsDelivr épinglée (/npm/, version exacte x.y.z) : cache d'abord ; seules les réponses lisibles et réussies
      (pas les réponses « opaques », dont le statut est inconnu) sont gardées, sauf pour PRECACHE_REMOTE.
    - Pages : la copie en cache est rangée sous l'adresse sans paramètres (?code=, ?c=, ?u=…), pour ne garder ni code
@@ -14,7 +15,8 @@
    - Supabase (données, authentification, fonctions) : jamais interceptée, jamais mise en cache.
      Seule exception (Q4, collection hors ligne) : les images PUBLIQUES des cartes (/storage/v1/object/public/hg-assets/cards/,
      sans jeton ni donnée privée) passent par un cache séparé « hg-cartes-img », servi en premier, plafonné à 1 500 images
-     (les plus anciennes partent). Ce cache est rempli aussi par la page Cartes et effacé à la déconnexion.
+     (les plus anciennes partent, purge par lots), revalidé au plus une fois par jour et par image (date de mise en cache
+     dans l'en-tête x-hg-cached-at de la réponse stockée ; une copie sans date est revalidée une fois). Ce cache est rempli aussi par la page Cartes et effacé à la déconnexion.
      Les illustrations des cartes servies par le site (/assets/cartes/) suivent la même stratégie, dans le même cache.
    CACHE_VERSION : incrémenter à chaque changement de JS ou CSS du site ; la publication l'incrémente aussi dans sa copie
    (outils/build/construire.mjs). Règle unique, la même que dans PLAN-DU-DEPOT.md. */
@@ -22,12 +24,19 @@
 /* ---------- Constantes ---------- */
 
 // Nom du cache : préfixe commun + version. Les caches des anciennes versions (même préfixe) sont supprimés à l'activation.
-const CACHE_VERSION = 'v163';
+const CACHE_VERSION = 'v164';
 const CACHE_PREFIX = 'hg-coque-';
 const CACHE = `${CACHE_PREFIX}${CACHE_VERSION}`;
 // Q4 : images des cartes (même nom et même plafond que assets/commun/offline-store.js). Hors du préfixe : gardé d'une version à l'autre.
 const IMG_CACHE = 'hg-cartes-img';
 const IMG_MAX = 1500;
+// Images de cartes : une copie plus vieille que ça est resservie telle quelle, puis revalidée en arrière-plan (remplacement
+// possible à la même adresse par l'admin). Date de mise en cache gardée dans cet en-tête de la réponse stockée.
+const IMG_REVALIDATE_MS = 24 * 3600 * 1000;
+const IMG_DATE_HEADER = 'x-hg-cached-at';
+// Plafond du cache des cartes : purge par lots, au plus une fois par minute ou toutes les 50 insertions.
+const IMG_PURGE_MS = 60 * 1000;
+const IMG_PURGE_LOTS = 50;
 const CARD_IMG_PATH = '/storage/v1/object/public/hg-assets/cards/';
 // Illustrations des cartes rangées dans le site (même cache IMG_CACHE que ci-dessus).
 const LOCAL_CARD_PATH = '/assets/cartes/';
@@ -118,8 +127,8 @@ self.addEventListener('fetch', (event) => {
   // Code (JS, CSS) : toujours la version en ligne quand le réseau répond, pour que la page et ses modules
   // restent de la même version après une mise à jour ; le cache ne sert qu'hors ligne.
   if (sameOrigin && url.pathname.includes('/assets/') && /\.(m?js|css|json)$/.test(url.pathname)) { event.respondWith(networkFirst(req, true)); return; }
-  // Images, polices, sons : le cache d'abord, rafraîchi en arrière-plan.
-  if (sameOrigin && url.pathname.includes('/assets/')) { event.respondWith(staleWhileRevalidate(req, event)); return; }
+  // Images, polices, sons : cache d'abord, sans revalidation (le cache est lié à CACHE_VERSION, voir l'en-tête du fichier).
+  if (sameOrigin && url.pathname.includes('/assets/')) { event.respondWith(cacheFirst(req)); return; }
   if (isPinnedLibrary(url)) event.respondWith(cacheFirst(req));
 });
 
@@ -177,7 +186,7 @@ async function networkFirst(req, revalidate = false, event = null, delai = 0) {
 
 /**
  * Cache d'abord : sert la copie en cache si elle existe, sinon va sur le réseau et garde la réponse.
- * Sert à la bibliothèque jsDelivr épinglée, dont la version ne change jamais.
+ * Sert à la bibliothèque jsDelivr épinglée, aux fichiers immuables et aux fichiers statiques de /assets/ (cache lié à CACHE_VERSION).
  * @param {Request} req Requête à traiter.
  * @returns {Promise<Response>} La copie en cache ou la réponse réseau.
  */
@@ -187,45 +196,97 @@ async function cacheFirst(req) {
   if (hit) return hit;
   const res = await fetch(req);
   // Réponse opaque (statut inconnu, peut-être une erreur) : gardée seulement pour la liste PRECACHE_REMOTE.
-  if (res.ok || (res.type === 'opaque' && PRECACHE_REMOTE.includes(req.url))) cache.put(req, res.clone());
+  // 200 seulement : le cache refuse les réponses partielles (206, lecture d'un son par plages).
+  if (res.status === 200 || (res.type === 'opaque' && PRECACHE_REMOTE.includes(req.url))) cache.put(req, res.clone()).catch(() => {});
   return res;
 }
 
+/** Adresses d'images de cartes en cours de revalidation (évite deux requêtes simultanées pour la même image). */
+const revalidations = new Set();
+let derniereCardPurge = 0;
+let insertionsDepuisPurge = 0;
+
 /**
- * Périmé puis mis à jour : sert tout de suite la copie en cache (si elle existe) et met à jour le cache en arrière-plan.
- * Sans copie, attend le réseau.
- * @param {Request} req Requête à traiter.
- * @param {FetchEvent} event Événement fetch, pour prolonger le travail d'arrière-plan (waitUntil).
- * @returns {Promise<Response>} La copie en cache, ou la réponse réseau.
+ * Copie d'une réponse avec la date de mise en cache en en-tête (le corps est relu tel quel).
+ * @param {Response} res Réponse réseau réussie.
+ * @returns {Promise<Response>}
  */
-async function staleWhileRevalidate(req, event) {
-  const cache = await caches.open(CACHE);
-  const hit = await cache.match(req);
-  const update = fetch(req).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
-  if (hit) { event.waitUntil(update); return hit; }
-  return (await update) || Response.error();
+async function avecDate(res) {
+  const headers = new Headers(res.headers);
+  headers.set(IMG_DATE_HEADER, String(Date.now()));
+  return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers });
+}
+
+/**
+ * Une copie en cache est-elle à revalider ? Oui si elle n'a pas de date (ancienne entrée) ou si elle a plus d'un jour.
+ * @param {Response} hit Copie stockée dans hg-cartes-img.
+ * @returns {boolean}
+ */
+function aRevalider(hit) {
+  const t = Number(hit.headers.get(IMG_DATE_HEADER));
+  return !t || Date.now() - t > IMG_REVALIDATE_MS;
+}
+
+/**
+ * Plafond de hg-cartes-img : retire les plus anciennes images au-delà de IMG_MAX, par lots (cache.keys() coûte cher).
+ * Appelée après chaque insertion, ne travaille qu'au plus une fois par minute ou toutes les IMG_PURGE_LOTS insertions.
+ * @param {Cache} cache Cache hg-cartes-img.
+ * @returns {Promise<void>}
+ */
+async function purgerCartes(cache) {
+  insertionsDepuisPurge++;
+  const maintenant = Date.now();
+  if (insertionsDepuisPurge < IMG_PURGE_LOTS && maintenant - derniereCardPurge < IMG_PURGE_MS) return;
+  insertionsDepuisPurge = 0;
+  derniereCardPurge = maintenant;
+  const keys = await cache.keys();
+  for (const k of keys.slice(0, Math.max(0, keys.length - IMG_MAX))) await cache.delete(k);
+}
+
+/**
+ * Revalide une image de carte : demande au serveur si elle a changé (cache: no-cache) et, si la réponse est bonne, remplace
+ * la copie (nouvelle date). En cas d'échec (hors ligne, erreur serveur), la copie existante est gardée.
+ * @param {Cache} cache Cache hg-cartes-img.
+ * @param {string} url Adresse de l'image.
+ * @returns {Promise<void>}
+ */
+async function revalider(cache, url) {
+  const res = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-cache' });
+  if (res.status !== 200) return;
+  await cache.put(url, await avecDate(res));
 }
 
 /**
  * Image de carte (Q4) : la copie du cache hg-cartes-img si elle existe, sinon la copie de la précache (CACHE, cartes
  * de base rangées dans le site) ; sinon le réseau en mode CORS (réponse lisible, pas de réponse opaque), gardée dans
- * hg-cartes-img, plafonné à IMG_MAX images (les plus anciennes sont retirées).
+ * hg-cartes-img, plafonné à IMG_MAX images (les plus anciennes sont retirées, par lots).
+ * Une copie de plus d'un jour est servie tout de suite puis revalidée en arrière-plan (au plus une fois par jour et par
+ * image) : une image remplacée à la même adresse est donc rafraîchie dans les 24 h.
  * @param {Request} req Requête de l'image.
  * @param {FetchEvent} event Événement fetch (le rangement du cache se poursuit après la réponse).
  * @returns {Promise<Response>}
  */
 async function cardImage(req, event) {
   const cache = await caches.open(IMG_CACHE);
-  const hit = (await cache.match(req.url)) || (await (await caches.open(CACHE)).match(req.url));
-  if (hit) return hit;
+  const hit = await cache.match(req.url);
+  if (hit) {
+    if (aRevalider(hit) && !revalidations.has(req.url)) {
+      revalidations.add(req.url);
+      event.waitUntil(revalider(cache, req.url).catch(() => {}).finally(() => { revalidations.delete(req.url); }));
+    }
+    return hit;
+  }
+  // Cartes de base de la précache : liées à CACHE_VERSION, sans revalidation.
+  const base = await (await caches.open(CACHE)).match(req.url);
+  if (base) return base;
   try {
     const res = await fetch(req.url, { mode: 'cors', credentials: 'omit' });
-    if (res.ok) {
+    if (res.status === 200) {
+      const copie = res.clone();
       event.waitUntil((async () => {
-        await cache.put(req.url, res.clone());
-        const keys = await cache.keys();
-        for (const k of keys.slice(0, Math.max(0, keys.length - IMG_MAX))) await cache.delete(k);
-      })());
+        await cache.put(req.url, await avecDate(copie));
+        await purgerCartes(cache);
+      })().catch(() => {}));
     }
     return res;
   } catch (e) {

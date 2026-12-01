@@ -4,9 +4,11 @@
 // Côté serveur : tables hg_cards / hg_card_copies, réglages hg_settings.cards, fonctions hg_* (migrations 018).
 // Exporte : les listes de raretés et de familles (et leurs libellés), le numéro d'exemplaire, le numéro de carte,
 // les générations des membres (setGenerations, generationOf, generationLabel : idée C8),
-// le HTML d'une carte (cardHtml), le dos de carte (cardBackHtml) et le format des Paillettes (fmtP).
+// la vignette d'une illustration (vignetteCarte), le HTML d'une carte (cardHtml), le dos de carte (cardBackHtml)
+// et le format des Paillettes (fmtP).
 import { paillSym } from '../../commun/paillettes.js';
 import { esc, currentLogo, logoAttrs } from '../../commun/core.js';
+import { VIGNETTES } from './cartes-vignettes.js';
 
 /* ---------- Raretés et familles : listes de référence et libellés ---------- */
 // Ordre de RARITIES = du plus commun au plus rare (l'ordre compte pour le rang).
@@ -106,6 +108,58 @@ const gemsHtml = (r, n) => Array.from({ length: n }, (_, i) => {
 }).join('');
 // Sans image dédiée, toutes les cartes (Identité comprise) affichent le logo du gang.
 
+/* ---------- Vignettes des illustrations (cartes des listes) ----------
+   Les illustrations rangées dans le site font jusqu'à 500 px de côté ; une carte de liste les montre dans une fenêtre
+   de 60 à 170 px. Convention : /assets/cartes/<série>/<nom>.<webp|png|jpg> a une vignette /assets/cartes/<série>/min/<nom>.webp
+   (320 px de côté au plus), fabriquée par outils/images/vignettes-cartes.mjs, qui écrit aussi la liste cartes-vignettes.js.
+   Les cartes sm et md (et les tailles que les pages en dérivent) prennent la vignette ; la grande carte (lg : fenêtre zoom,
+   détail, vitrine en image) et opts.original gardent l'original.
+   Repli : une image absente de la liste (nouvelle carte pas encore traitée, stockage Supabase, adresse web, dessin .svg)
+   garde son adresse, sans requête de plus ; une vignette listée mais introuvable repasse sur l'original (écouteur ci-dessous). */
+const RE_DEPOT = /^\/assets\/cartes\/([a-z0-9-]+)\/([a-z0-9_-]+)\.(?:webp|png|jpe?g)$/i;
+/** Liste des vignettes décodée une fois : série → { plages: [[début, fin]…], noms: Set (noms non numériques) }. */
+let SERIES_VIG = null;
+function seriesVignettes() {
+  if (SERIES_VIG) return SERIES_VIG;
+  SERIES_VIG = new Map();
+  for (const [serie, txt] of Object.entries(VIGNETTES || {})) {
+    const plages = [], noms = new Set();
+    for (const t of String(txt).split(',')) {
+      const m = /^(\d+)(?:-(\d+))?$/.exec(t);
+      if (m) plages.push([Number(m[1]), Number(m[2] ?? m[1])]);
+      else if (t) noms.add(t);
+    }
+    SERIES_VIG.set(serie, { plages, noms });
+  }
+  return SERIES_VIG;
+}
+
+/**
+ * Adresse de la vignette d'une illustration de carte (listes), ou l'adresse d'origine s'il n'y en a pas.
+ * @param {string} url image_url de la carte
+ * @returns {string}
+ */
+export function vignetteCarte(url) {
+  const m = RE_DEPOT.exec(String(url || ''));
+  const s = m && seriesVignettes().get(m[1]);
+  if (!s) return url;
+  const nom = m[2];
+  const listee = /^\d+$/.test(nom) ? s.plages.some(([a, b]) => Number(nom) >= a && Number(nom) <= b) : s.noms.has(nom);
+  return listee ? `/assets/cartes/${m[1]}/min/${nom}.webp` : url;
+}
+
+// Vignette introuvable (liste en avance sur les fichiers publiés) : l'image repasse une fois sur l'original (data-hgc-orig).
+// Écouteur en phase de capture, car l'événement « error » ne remonte pas (pas d'attribut onerror : la CSP l'interdit).
+if (typeof document !== 'undefined') {
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.hgcOrig) return;
+    const orig = img.dataset.hgcOrig;
+    img.removeAttribute('data-hgc-orig');
+    img.src = orig;
+  }, true);
+}
+
 /* ---------- Carte face visible : calques, contenu et HTML ---------- */
 /** Calques de la carte : cadre (out), liseré (mid), fond de la face (in) et décors cumulés selon la rareté. */
 const LAYERS = '<span class="hgc-layer hgc-out"></span><span class="hgc-layer hgc-mid"></span>'
@@ -121,7 +175,8 @@ const FONDUE = '<span class="hgc-fondue"><i class="d1"></i><i class="d2"></i><i 
  * HTML d'une carte face visible.
  * card : { name, rarity, family, image_url, flavor, caption?, number, set_total?, set_name?, max_copies, member_since?, finish? }
  * opts : { shiny, serial, count (nb d'exemplaires possédés), size: 'sm'|'md'|'lg', locked, missing, button (true = <button>), attrs (string),
- *          finish ('fondue' : brillante fondue du booster Raclette, migration 080 ; repli : card.finish), stamp (true : tampon « J’y étais ») }
+ *          finish ('fondue' : brillante fondue du booster Raclette, migration 080 ; repli : card.finish), stamp (true : tampon « J’y étais »),
+ *          original (true : illustration d'origine même en sm ou md ; sinon vignette légère, voir vignetteCarte) }
  */
 export function cardHtml(card, opts = {}) {
   const r = RARITY[card.rarity] ? card.rarity : 'commune';
@@ -150,20 +205,23 @@ export function cardHtml(card, opts = {}) {
   const al = (flavor ? String(flavor).length + 4 : 0) + (caption ? String(caption).length + 12 : 0);
   const ambFit = al > 150 ? ' hgc-fit-2' : al > 100 ? ' hgc-fit-1' : '';
 
+  // Illustration : vignette légère en sm et md (listes), original en lg (zoom, détail) ou avec opts.original.
+  const img = card.image_url && size !== 'lg' && !opts.original ? vignetteCarte(card.image_url) : card.image_url;
+  const src = `src="${esc(img)}"${img !== card.image_url ? ` data-hgc-orig="${esc(card.image_url)}"` : ''}`;
   let win;
   if (miss) {
     win = '<span class="hgc-win"><span class="hgc-q" aria-hidden="true">?</span></span>';
   } else if (ident) {
-    const photo = card.image_url ? `<img class="hgc-win-img" src="${esc(card.image_url)}" alt="" aria-hidden="true" loading="lazy" decoding="async">` : `<img class="hgc-win-logo" src="${esc(currentLogo())}" alt="" aria-hidden="true" loading="lazy" decoding="async">`;
+    const photo = card.image_url ? `<img class="hgc-win-img" ${src} alt="" aria-hidden="true" loading="lazy" decoding="async">` : `<img class="hgc-win-logo" src="${esc(currentLogo())}" alt="" aria-hidden="true" loading="lazy" decoding="async">`;
     win = `<span class="hgc-win hgc-win-id"><span class="hgc-photo">${photo}</span>`
       + `<span class="hgc-idinfo"><span class="hgc-idk">Pseudo</span><span class="hgc-idv">${esc(name)}</span>`
       + (ms ? `<span class="hgc-idk">Membre depuis</span><span class="hgc-idv">${esc(ms)}</span>` : '') + '</span></span>';
   } else {
     // Musique, pays, plateforme : la pochette, le drapeau ou le logo est montré en entier, sur un fond flouté de la même image.
     win = card.image_url && IMAGE_ENTIERE.has(card.family)
-      ? `<span class="hgc-win hgc-win-cover"><img class="hgc-win-blur" src="${esc(card.image_url)}" alt="" aria-hidden="true" loading="lazy" decoding="async" referrerpolicy="no-referrer"><img class="hgc-win-img" src="${esc(card.image_url)}" alt="" aria-hidden="true" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>`
+      ? `<span class="hgc-win hgc-win-cover"><img class="hgc-win-blur" ${src} alt="" aria-hidden="true" loading="lazy" decoding="async" referrerpolicy="no-referrer"><img class="hgc-win-img" ${src} alt="" aria-hidden="true" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>`
       : card.image_url
-      ? `<span class="hgc-win"><img class="hgc-win-img" src="${esc(card.image_url)}" alt="" aria-hidden="true" loading="lazy" decoding="async"></span>`
+      ? `<span class="hgc-win"><img class="hgc-win-img" ${src} alt="" aria-hidden="true" loading="lazy" decoding="async"></span>`
       : `<span class="hgc-win"><img class="hgc-win-logo" src="${esc(currentLogo())}" alt="" aria-hidden="true" loading="lazy" decoding="async"></span>`;
   }
 

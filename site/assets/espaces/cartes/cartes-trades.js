@@ -9,7 +9,7 @@
 // RPC : hg_members, hg_trade_propose, hg_trade_respond, hg_trade_cancel, hg_card_gift. Tables : hg_card_copies,
 // hg_card_trades, hg_card_trade_items, hg_card_wishlist, hg_cards, hg_card_sets, hg_wallets. Notifications : notify().
 import { sb, esc, toast, errMsg, avatarHtml, fmtDateTime, getUser, notify, currentLogo } from '../../commun/core.js';
-import { cardHtml, rarityRank, rarityLabel, numberLabel, serialLabel, RARITIES, fmtP } from './cartes-ui.js';
+import { cardHtml, vignetteCarte, rarityRank, rarityLabel, numberLabel, serialLabel, RARITIES, fmtP } from './cartes-ui.js';
 import { confirmBox } from '../../commun/ui-confirm.js';
 import { pluralCount } from '../../commun/utils.js';
 import { keepPlace, holdHeight } from './cartes-place.js';
@@ -125,6 +125,7 @@ export async function mountTrades(el, ctx = {}) {
   const S = {
     me: null, members: new Map(), cards: new Map(), copies: new Map(), trades: [], items: new Map(),
     wish: new Map(), balance: 0, tab: ongletDeAdresse(location.hash)?.tab || 'recues', pickWho: '', setNames: new Map(), setTotal: new Map(),
+    setOuvertes: null, // séries ouvertes (Set d'identifiants) ; null : inconnues, toutes les séries sont comptées
     enchereId: ongletDeAdresse(location.hash)?.id || null, nbEncheres: null, // onglet Enchères : enchère à ouvrir, compteur de l'onglet
     peers: new Set(), matchesP: null,
     sugg: [], suggAll: false, // bloc « Échanges possibles » : membres suggérés et affichage « Voir plus »
@@ -153,13 +154,17 @@ export async function mountTrades(el, ctx = {}) {
     }
     return out;
   }
-  /** Ajoute au cache les cartes absentes (et le total de chaque série rencontrée). */
+  /**
+   * Ajoute au cache les cartes absentes (et le total de chaque série ouverte rencontrée). Une série fermée n'a pas de
+   * total : un membre n'en lit que les cartes déjà détenues par des membres (migration 220), le compte serait faux.
+   */
   async function ensureCards(ids) {
     const missing = [...new Set(ids.filter((x) => x != null))].filter((id) => !S.cards.has(id));
     if (!missing.length) return;
     const rows = await fetchIn('hg_cards', 'id', missing, '*');
     for (const c of rows) S.cards.set(c.id, c);
-    const sets = [...new Set(rows.map((c) => c.set_id).filter((x) => x != null))].filter((x) => !S.setTotal.has(x));
+    const sets = [...new Set(rows.map((c) => c.set_id).filter((x) => x != null))]
+      .filter((x) => !S.setTotal.has(x) && (!S.setOuvertes || S.setOuvertes.has(x)));
     await Promise.all(sets.map(async (sid) => { // nombre de cartes par série (numérotation « 012/100 ») : comptage seul
       const { count, error } = await sb.from('hg_cards').select('id', { count: 'exact', head: true }).eq('set_id', sid);
       if (!error) S.setTotal.set(sid, count || 0);
@@ -196,9 +201,11 @@ export async function mountTrades(el, ctx = {}) {
       fetchAll(() => sb.from('hg_card_trades').select('*').or(`from_user.eq.${me},to_user.eq.${me}`).order('id')),
       fetchAll(() => sb.from('hg_card_wishlist').select('card_id').eq('user_id', me).order('card_id')),
       sb.from('hg_wallets').select('paillettes').eq('user_id', me).maybeSingle().then(unwrap),
-      sb.from('hg_card_sets').select('id, name').then(({ data }) => data || []).catch(() => []), // facultatif : sans lui, pas de nom de série
+      sb.from('hg_card_sets').select('id, name, active, starts_at').then(({ data }) => data || []).catch(() => []), // facultatif : sans lui, pas de nom de série
     ]);
     S.setNames = new Map(sets.map((x) => [x.id, x.name]));
+    // Série ouverte : active et commencée (même règle que la lecture des membres, migration 220).
+    S.setOuvertes = sets.length ? new Set(sets.filter((x) => x.active !== false && (!x.starts_at || new Date(x.starts_at) <= new Date())).map((x) => x.id)) : null;
     S.members = new Map((mem || []).map((m) => [m.id, m]));
     S.balance = wallet?.paillettes ?? 0;
     S.copies = new Map(mine.map((c) => [String(c.id), c]));
@@ -918,7 +925,7 @@ export async function mountTrades(el, ctx = {}) {
     root.dataset.state = 'card';
     $('name').textContent = card.name;
     $('sub').textContent = `${rarityLabel(card.rarity)}${card.set_name ? ' · ' + card.set_name : ''}`;
-    $('thumb').innerHTML = `<img src="${esc(card.image_url || currentLogo())}" alt="" decoding="async">`;
+    $('thumb').innerHTML = `<img src="${esc(vignetteCarte(card.image_url) || currentLogo())}" alt="" decoding="async">`;
     $('stage').hidden = false;
     $('stage').innerHTML = cardHtml(card, { size: 'md', shiny: c.shiny, serial: c.serial });
     $('empty').hidden = true;

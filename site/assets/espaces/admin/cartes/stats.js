@@ -1,6 +1,6 @@
 // =====================================================================
 // Cartes admin : onglet « Statistiques ».
-// Chiffres calculés à partir des données déjà chargées (C) : aucune requête ici.
+// Chiffres calculés à partir des données déjà chargées (C, comptes d'exemplaires compris) : aucune requête ici.
 // Dépendances : core.js (esc), cartes-ui.js (RARITIES, fmtP), state.js (C), helpers.js (liveCount, prisOf, nf, tile).
 // Exporte : statsPanel.
 // =====================================================================
@@ -14,7 +14,10 @@ import { liveCount, prisOf, nf, tile } from './helpers.js';
    ========================================================= */
 /** HTML de l'onglet Statistiques : chiffres clés, répartition par rareté et numéros des cartes Identité. */
 export function statsPanel() {
-  const live = C.copies.filter((x) => !x.recycled_at);
+  // Exemplaires en circulation : en tout, et par rareté de leur carte (comptes par carte, data.js).
+  const live = [...C.cpt.values()].reduce((s, c) => s + c.vivants, 0);
+  const parRarete = new Map();
+  for (const k of C.cards) parRarete.set(k.rarity, (parRarete.get(k.rarity) || 0) + liveCount(k.id));
   const active = C.cards.filter((k) => k.active).length;
   const boosters = C.wallets.reduce((s, w) => s + (w.boosters_opened || 0), 0);
   const pail = C.wallets.reduce((s, w) => s + (w.paillettes || 0), 0);
@@ -22,14 +25,14 @@ export function statsPanel() {
   const doneT = C.trades.filter((t) => t.status === 'acceptee').length;
   const rows = RARITIES.map((r) => {
     const cards = C.cards.filter((k) => k.rarity === r.id).length;
-    const copies = live.filter((x) => C.cardById.get(x.card_id)?.rarity === r.id).length;
+    const copies = parRarete.get(r.id) || 0;
     return { r, cards, copies };
   });
   const idents = C.cards.filter((k) => k.rarity === 'identite').sort((a, b) => (C.setById.get(a.set_id)?.sort ?? 0) - (C.setById.get(b.set_id)?.sort ?? 0) || a.number - b.number);
   return `
     <div class="acd-tiles">
       ${tile(`${nf(active)} / ${nf(C.cards.length)}`, 'cartes actives')}
-      ${tile(nf(live.length), 'exemplaires en circulation')}
+      ${tile(nf(live), 'exemplaires en circulation')}
       ${tile(nf(boosters), 'boosters ouverts')}
       ${tile(fmtP(pail), 'Paillettes en circulation')}
       ${tile(nf(openT), 'échanges en cours')}
@@ -40,7 +43,7 @@ export function statsPanel() {
       <div class="acd-scroll"><table class="acd-table acd-table-stats">
         <thead><tr><th scope="col">Rareté</th><th scope="col">Cartes</th><th scope="col">Exemplaires en circulation</th><th scope="col">Part</th></tr></thead>
         <tbody>${rows.map(({ r, cards, copies }) => {
-          const share = live.length ? Math.round((copies / live.length) * 1000) / 10 : 0;
+          const share = live ? Math.round((copies / live) * 1000) / 10 : 0;
           return `<tr><td><span class="pill acd-rar acd-rar-${esc(r.id)}">${esc(r.label)}</span></td><td>${nf(cards)}</td><td>${nf(copies)}</td>
             <td><span class="acd-share"><span class="acd-bar" aria-hidden="true"><span style="width:${share}%"></span></span><span>${nf(share)} %</span></span></td></tr>`;
         }).join('')}</tbody>

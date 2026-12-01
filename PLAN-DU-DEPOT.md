@@ -44,7 +44,8 @@ human-gang/
 │       ├── espaces/       Code d'un espace fonctionnel, un dossier par espace (voir la liste ci-dessous)
 │       ├── images/        Images du site : framed/ (images des tutos), jeux/, loup-garou/ (rôles, thèmes),
 │       │                  marque/ (logo, favicon, icônes), plateaux/ (plateaux des jeux de plateau)
-│       ├── cartes/        Images des cartes, un dossier par série (abysses, arcade, chateaux, gang-*, suisse…, 63 séries)
+│       ├── cartes/        Images des cartes, un dossier par série (abysses, arcade, chateaux, gang-*, suisse…, 63 séries) ;
+│       │                  <série>/min/<nom>.webp : vignette légère (320 px) des listes, faite par outils/images/vignettes-cartes.mjs
 │       └── vendor/        Bibliothèques servies localement : supabase-js, qrcode-generator (voir son README.md)
 │
 ├── supabase/              Base de données et fonctions serveur (Supabase)
@@ -86,7 +87,8 @@ human-gang/
 │   ├── build/             construire.mjs : construit _site/ à partir de site/ (JS et CSS regroupés, PRECACHE réécrit) ; package.json (esbuild)
 │   ├── appliquer-sql.mjs  Applique les migrations listées dans supabase/appliquer.txt (workflow appliquer-sql) ; maintenance à la demande (-- hg:maintenance)
 │   ├── plan-depot.mjs     Met à jour les parties factuelles de ce document (entre marqueurs <!-- plan:… -->) ; appelé par appliquer-sql
-│   ├── images/            importer.mjs + a-importer.json (images à importer), rapport.json, maquettes/
+│   ├── images/            importer.mjs + a-importer.json (images à importer), rapport.json, maquettes/ ;
+│   │                      vignettes-cartes.mjs (vignettes des cartes + liste cartes-vignettes.js, empreintes vignettes-cartes.json)
 │   └── nj/                Générateurs et réserves de mots pour les jeux nj-* (mots croisés, silhouettes, réserves JSON)
 │
 ├── impression/            Supports à imprimer, non publiés : secrets-solutions-a3.html (solutions des secrets)

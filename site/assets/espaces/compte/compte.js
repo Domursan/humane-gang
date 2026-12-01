@@ -600,6 +600,7 @@ async function renderMember(user) {
         <p class="small muted">Messages du bot Discord, rappels et alertes : <a href="#notifs">Mes notifications</a>, plus bas.</p>
         ${'show_generation' in p ? `<label class="check"><input type="checkbox" id="pf-show-gen" ${p.show_generation !== false ? 'checked' : ''}> <span>Afficher ma génération (OG ou 2e gen) sur mes cartes et ma fiche</span></label>` : ''}
         <div class="btn-row"><button class="btn btn-primary" type="submit">Enregistrer</button></div>
+        <p class="small muted">Ces informations sont traitées selon la <a href="/pages/infos/legal.html#confidentialite">politique de confidentialité</a>.</p>
       </form>
 
       <div class="stack acc-side">

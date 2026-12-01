@@ -2,7 +2,7 @@
 // Réglages généraux du bot (salon d’annonces, ID admin, rôle, notifications), test, et enregistrement du formulaire #bot-form (aussi pour Salons et Mentions).
 // Exporte : montageConnexion(c). Contexte c : voir admin-bot.js.
 
-import { sb, toast, $, callFn } from '../../commun/core.js';
+import { sb, toast, $, callFn, getCachedPerms } from '../../commun/core.js';
 import { pluralCount } from '../../commun/utils.js';
 import { CHAN_MAX, DISCORD_ID, MENTION_TYPES, NOTIFY_KEYS, check } from './admin-bot-commun.js';
 
@@ -20,15 +20,16 @@ export function montageConnexion(c) {
 
   // Enregistrement des réglages généraux, des salons et des mentions : contrôle des identifiants Discord et du rôle exigé
   // par une mention, puis écriture de hg_settings.bot. Salons connus et salons par type viennent du brouillon.
-  // Les autres réglages du bot sont conservés (...S.bot).
+  // Les autres réglages du bot sont conservés (...S.bot). L'ID Discord d'assistance n'est modifiable que par l'admin :
+  // champ masqué au Staff, valeur actuelle renvoyée telle quelle (la base refuse tout autre changement, migration 222).
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     busy(ev.submitter ?? ev.currentTarget, async () => {
       assertLoaded();
-      const channel = form.announce_channel_id.value.trim(), admin = form.admin_discord_id.value.trim();
+      const channel = form.announce_channel_id.value.trim(), admin = getCachedPerms()?.is_admin ? form.admin_discord_id.value.trim() : String(S.bot.admin_discord_id ?? '');
       const role = form.mention_role_id.value.trim();
       if (channel && !DISCORD_ID.test(channel)) throw new Error('L\'ID du salon doit être un nombre de 17 à 20 chiffres.');
-      if (admin && !DISCORD_ID.test(admin)) throw new Error('Ton ID Discord doit être un nombre de 17 à 20 chiffres.');
+      if (admin && getCachedPerms()?.is_admin && !DISCORD_ID.test(admin)) throw new Error('Ton ID Discord doit être un nombre de 17 à 20 chiffres.');
       if (role && !DISCORD_ID.test(role)) throw new Error('L\'ID du rôle doit être un nombre de 17 à 20 chiffres.');
       const mentions = Object.fromEntries(MENTION_TYPES.map(([k]) => [k, form.elements[`mention_${k}`].value]));
       if (Object.values(mentions).includes('role') && !role) throw new Error('Pour mentionner un rôle, renseigne son ID.');

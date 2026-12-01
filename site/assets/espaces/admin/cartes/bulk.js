@@ -31,7 +31,7 @@ export function openBulkGift({ choisis = [], titre = 'Don groupé', sousTitre = 
       if (!res) return false;
       const n = Number(res.membres) || 1;
       toast(`Don envoyé à ${nf(n)} membre${n > 1 ? 's' : ''}`, 'ok');
-      await refresh();
+      await refresh({ exemplaires: true, portefeuilles: true }); // cartes données et Paillettes
       return true;
     },
   });

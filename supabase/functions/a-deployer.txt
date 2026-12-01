@@ -5,3 +5,5 @@ hg-cron
 hg-birthdays
 # 2026-11-01 : « c'est ton tour », push ou MP d'un membre absent (migration 200, lot 3)
 hg-push
+# 2026-12-01 : annonces de parties (loup-garou, Uno, Nom de code, plateaux) : texte neutralisé (Markdown) et limite horaire (audit)
+hg-notify

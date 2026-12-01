@@ -10,16 +10,11 @@
 //  - l'événement document « hg-admin:changed » ({ detail: { table } }) est émis pour chaque table.
 // Sans temps réel (réseau coupé, publication absente, client de test), le panel fonctionne comme avant :
 // l'indicateur reste gris et rien n'est journalisé dans la console.
-// Utilisé par admin.js (initLive) et par les sections (onTableChange). Dépend de core.js (sb), state.js, loaders.js.
+// Utilisé par admin.js (initLive) et par les sections (onTableChange). Dépend de core.js (sb), loaders.js, counts.js.
 import { sb } from '../../commun/core.js';
 import { hasPerm } from '../../commun/core/perms.js';
-import { S } from './state.js';
-import { canSection } from './perms.js';
 import { loadIdeas, loadSupport, loadEditionDetails, loadMembers } from './loaders.js';
 import { refreshCounts } from './counts.js';
-import { renderIdeas } from './ideas.js';
-import { renderSupport } from './support.js';
-import { renderSS } from './ss-render.js';
 
 // Nom du canal Realtime, et temporisations : regroupement, puis nouvelles tentatives (2 s doublées jusqu'à 60 s).
 const CHANNEL = 'hg-admin-live';
@@ -254,15 +249,12 @@ let started = false;
 
 /**
  * Démarre le temps réel du panel (une seule fois), après le montage des sections.
- * Les sections « Boîte à idées », « Assistance » et « Secret Santa » sont actualisées ici ; les autres
- * s'enregistrent via onTableChange à leur montage.
+ * Les sections s'enregistrent via onTableChange : à leur montage, ou dans admin.js pour « Boîte à idées », « Assistance »
+ * et « Secret Santa » (redessinées seulement si leur module, chargé à la demande, est déjà là).
  */
 export function initLive() {
   if (started) return;
   started = true;
-  if (canSection('idees')) onTableChange('idees', ['hg_ideas'], renderIdeas);
-  if (canSection('assistance')) onTableChange('assistance', ['hg_support', 'hg_support_replies'], renderSupport);
-  if (canSection('secret-santa')) onTableChange('secret-santa', ['hg_ss_participants'], () => { if (S.ssLoaded) renderSS(); });
   mountIndicator();
   window.addEventListener('pagehide', stop);
   subscribed = allowedTables();

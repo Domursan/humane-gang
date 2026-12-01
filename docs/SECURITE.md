@@ -24,7 +24,7 @@ Gravité : haute / moyenne / basse / info. « Corrigé » = correctif dans le d�
 | 5 | Basse | Pas de SRI sur `qrcode-generator@1.4.4` (admin : codes et liens d'invitation). | `site/assets/espaces/admin/cartes/codes.js`, `admin-invite-links.js` | Lecture du code | À décider |
 | 6 | Basse | Le chargeur Leaflet partagé (pages/jeux/jeux.html, pages/admin/admin.html) ne vérifiait pas l'empreinte du script ni de la feuille de style. | `site/assets/commun/leaflet-load.js` | Lecture du code | Corrigé : mêmes empreintes que `irl-history.js`, `crossOrigin` ajouté |
 | 7 | Basse | Déconnexion depuis la page Compte et le panel admin : la copie hors ligne (IndexedDB « hg-offline ») n'était pas effacée, contrairement au menu d'en-tête. Risque sur un poste partagé. | `site/assets/commun/core/supabase.js` (`signOutDevice`) | Lecture du code comparée à `core/header.js` | Corrigé : `clearOffline()` avant `signOut` |
-| 8 | Basse | La clé `service_role` sert de secret HMAC dans `hg-support` (signature des liens). Si la clé change, les liens cassent ; si elle fuit, la signature est compromise avec elle. | `supabase/functions/hg-support/index.ts` | Lecture du code | À décider |
+| 8 | Basse | ~~La clé `service_role` sert de secret HMAC dans `hg-support` (signature des liens).~~ Périmé : `hg-support` utilise une clé dédiée, `hg_support_hash_key` (migration 110). | `supabase/functions/hg-support/index.ts` | Lecture du code (checkup du 01/12/2026) | Corrigé (migration 110) |
 | 9 | Basse | Politiques `*_own` sur les tables `d_*` : vérifiées en lecture seule, non modifiées. | Base, politiques `d_*` | `pg_policies` | À décider (à relire avec le propriétaire) |
 | 10 | Basse | Dans le bucket `hg-assets`, le dossier `cine/` accepte l'écriture de tout membre. | Base, `storage.objects` | `pg_policies` | À décider |
 | 11 | Basse | Bucket `d-files` public, vide aujourd'hui. Latent : tout fichier déposé deviendrait public. | Base, `storage.buckets` | Requête sur `storage.buckets` et `storage.objects` | À décider (passer en privé avant tout dépôt) |
@@ -66,7 +66,7 @@ Gravité : haute / moyenne / basse / info. « Corrigé » = correctif dans le d�
 
 1. ~~**SRI sur `supabase-js` et `qrcode-generator`**~~ : réglé, les fichiers sont hébergés dans `site/assets/vendor/` et la CSP ne vise plus que Leaflet sur jsDelivr (02.11.2026).
 2. **Mots de passe fuités** : activer la protection dans le tableau de bord Supabase (Auth > Passwords). Réglage, pas de code.
-3. **Clé `service_role` comme secret HMAC** (`hg-support`) : créer un secret dédié (`HG_SUPPORT_HMAC_SECRET`) et migrer les liens existants.
+3. ~~**Clé `service_role` comme secret HMAC** (`hg-support`)~~ : réglé, clé dédiée `hg_support_hash_key` (migration 110).
 4. **Politiques `*_own` sur `d_*`, dossier `cine/` de `hg-assets`** : confirmer que l'écriture publique ou les politiques sont voulues.
 5. **Bucket `d-files`** : le passer en privé avant d'y déposer des fichiers.
 6. **Privilège DELETE** : le retirer des tables sans politique de suppression. Non inclus dans la migration 105 car le retrait peut toucher des usages prévus par le propriétaire. Pour `hg_pages`, les privilèges TRUNCATE, REFERENCES et TRIGGER restent (politique `ALL`).
@@ -96,3 +96,16 @@ Les points 3 et 5 de la liste ci-dessus sont réglés (clé `hg_support_hash_key
 - **Tables** : aucune lecture ni écriture directe des membres (RLS admin seulement) ; tout passe par les RPC `hg_wch_*`. Les voix des autres ne sortent jamais d'une RPC de membre ; pendant le vote, ni auteur ni nombre de voix.
 - **Fichiers orphelins** : SQL ne peut pas effacer un objet du stockage (`storage.protect_delete`). Les fichiers sans participation (purge à 12 mois, retrait, compte supprimé) sont listés par `hg_wch_admin_orphelins` et retirés par le panel après une purge manuelle (Entretien).
 - **Reste à surveiller** : le nom d'origine du fichier (`file_name`) est rendu pendant le vote ; un membre qui y met son pseudo se dévoile.
+
+## Checkup du 01/12/2026 (migrations 219 à 227)
+
+- **Cartes limitées et uniques** (219) : les comptes admin et Staff ne comptent plus dans le nombre d'exemplaires distribués (`hg_cartes__hors_compte`).
+- **Séries fermées** (220) : un membre ne lit plus les séries ni les cartes d'une série fermée, sauf les cartes qu'il détient et les séries ouvertes aux propositions (`hg_cartes_series_ouvertes`, `hg_cartes_fermees_detenues`, `hg_cartes_series_detenues`).
+- **Duels** (221) : la colonne `etat` de `hg_duel_parties` (choix de l'adversaire au pierre-feuille-ciseaux avant de jouer) n'est plus lisible ni diffusée ; le site passe par `hg_duel_etat`.
+- **Bot** (222) : seul l'admin change `admin_discord_id` dans les réglages du bot (déclencheur `hg_settings_garde_bot_id`) ; le panel masque le champ aux autres.
+- **Fichiers `hg-assets`** (223) : chaque permission Staff n'écrit que dans son dossier (cartes, badges, thèmes, Secret Santa) ; l'admin garde tout.
+- **Points bas** (224) : écritures réservées aux membres (avatar, informations de profil, notifications, carnet du gang) ; ajustement de Paillettes plafonné à 10 000 par opération pour le Staff, sans toucher à son propre solde ; droits inutiles retirés sur `hg_home_layout` ; lecture de `hg_card_copies` évaluée une fois par requête.
+- **Portefeuilles** (225) : deux récompenses de badges notées le 21/10 mais jamais versées sont régularisées (+80 chacune, trace dans `hg_admin_log`).
+- **`hg-notify`** : nom de l'hôte, du salon et du jeu échappés (Markdown) ; quota par jeu avant la réservation d'une annonce de partie.
+- **Fluidité** (226, 227) : comptes du panel Cartes en une RPC (`hg_admin_cartes_comptes`) ; catalogue des cartes gardé sur l'appareil et relu seulement s'il a changé (`hg_catalogue_version`).
+- **RGPD** : lien vers la politique de confidentialité sous le formulaire du profil ; « Visites du site » ajouté au tableau des données conservées.

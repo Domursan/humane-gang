@@ -11,6 +11,8 @@
 // ---------- API des sous-sections ----------
 //   registerSub('lieu/sous-section', {
 //     group?: 'id',             // sous-sections partageant un même conteneur (ex. les onglets du Jeu de cartes : group 'cartes')
+//     load?: (el) => …,         // appelé UNE fois par groupe, avant de placer la section : charge son module (admin/chargement.js,
+//                               // « Chargement… » dans el pendant l'import). Renvoie faux si le module n'a pas pu se charger.
 //     main?: (el) => …,         // appelé UNE fois par groupe, à la première visite ; el = conteneur du groupe.
 //                               // La section (id = `section` de LIEUX) y est déjà placée. Peut être async.
 //     open?: (el, { id, tab }) => …, // appelé à chaque visite, après main ; id/tab = segments /id/onglet de l'URL
@@ -314,9 +316,11 @@ async function showSub(r) {
     groups.set(gid, g);
   }
   for (const x of groups.values()) x.el.hidden = x !== g;
-  // Montage unique du groupe : la section est placée, puis `main` s'exécute (une seule fois).
+  // Montage unique du groupe : le module est chargé (load, s'il y en a un), la section est placée, puis `main` s'exécute
+  // (une seule fois). Si load renvoie faux, le module n'a pas pu se charger : load a déjà affiché le message.
   if (!g.ready) {
     g.ready = (async () => {
+      if (p.load && !(await p.load(g.el))) return;
       place(g.el, r.sub.section);
       await p.main?.(g.el);
     })().catch((err) => {
